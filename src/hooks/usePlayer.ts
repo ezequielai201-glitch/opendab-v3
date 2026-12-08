@@ -191,8 +191,8 @@ export function usePlayer() {
 
     isTransitioningRef.current = true;
 
-    // Resolve stream URL if not provided
-    let proxyUrl = streamUrl ?? '';
+    // Use pre-resolved streamUrl from queue if available, otherwise resolve on-demand
+    let proxyUrl = streamUrl ?? track.streamUrl ?? '';
     if (!proxyUrl) {
       try {
         const response = await fetch('/api/resolve-audio', {
@@ -207,6 +207,11 @@ export function usePlayer() {
           throw new Error(data.error || 'No se pudo obtener la URL de reproducción');
         }
         proxyUrl = data.streamUrl;
+        // Cache the resolved stream URL back into the queue track
+        setState((prev) => ({
+          ...prev,
+          queue: prev.queue.map((t, i) => i === index ? { ...t, streamUrl: proxyUrl } : t),
+        }));
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Error al resolver audio';
         setState((prev) => ({ ...prev, loading: false, error: message }));
@@ -287,9 +292,31 @@ export function usePlayer() {
       // Find the track in the provided queue
       const idx = startIndex ?? queue.findIndex(t => t.id === trackId);
       if (idx >= 0) {
+        // Pre-resolve streams for all tracks in queue that don't have streamUrl yet
+        // Start with the first track (current) using the already-resolved streamUrl
+        const queueWithStreams = await Promise.all(queue.map(async (t, i) => {
+          if (t.streamUrl) return t;
+          if (i === idx) return { ...t, streamUrl }; // Current track already has resolved URL
+          // Resolve other tracks in background
+          try {
+            const response = await fetch('/api/resolve-audio', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ trackId: t.id }),
+            });
+            const data = await response.json();
+            if (data.ok && data.streamUrl) {
+              return { ...t, streamUrl: data.streamUrl };
+            }
+          } catch {
+            // Silently fail, will resolve on-demand when played
+          }
+          return t;
+        }));
+
         setState((prev) => ({
           ...prev,
-          queue,
+          queue: queueWithStreams,
           currentIndex: idx,
         }));
         await playTrackAtIndex(idx, streamUrl);
@@ -494,10 +521,28 @@ export function usePlayer() {
         return;
       }
 
+      // Pre-resolve streams for new autoplay tracks
+      const newTracksWithStreams = await Promise.all(newTracks.map(async (t: QueueTrack) => {
+        try {
+          const response = await fetch('/api/resolve-audio', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trackId: t.id }),
+          });
+          const data = await response.json();
+          if (data.ok && data.streamUrl) {
+            return { ...t, streamUrl: data.streamUrl };
+          }
+        } catch {
+          // Silently fail, will resolve on-demand when played
+        }
+        return t;
+      }));
+
       // Append to queue and play first new track
       setState((prev) => ({
         ...prev,
-        queue: [...prev.queue, ...newTracks],
+        queue: [...prev.queue, ...newTracksWithStreams],
       }));
 
       // Play first new track (index = old queue length)
