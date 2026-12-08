@@ -36,9 +36,19 @@ export function AlbumView({
   const prevTracksRef = useRef<Track[]>([]);
 
   // Extraer albumId del formato "deezer:album:123"
-  const albumId = album.id.replace('deezer:album:', '');
+  const rawAlbumId = album.id.replace('deezer:album:', '');
+  const numericAlbumId = parseInt(rawAlbumId, 10);
+  const isValidAlbumId = !isNaN(numericAlbumId) && numericAlbumId > 0;
+  const albumId = isValidAlbumId ? String(numericAlbumId) : rawAlbumId;
 
   const fetchTracks = useCallback(async () => {
+    // Validar albumId antes de hacer la petición
+    if (!isValidAlbumId) {
+      setError('ID de álbum inválido');
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
 
@@ -80,7 +90,7 @@ export function AlbumView({
     } finally {
       setLoading(false);
     }
-  }, [albumId]);
+  }, [albumId, isValidAlbumId]);
 
   useEffect(() => {
     fetchTracks();
