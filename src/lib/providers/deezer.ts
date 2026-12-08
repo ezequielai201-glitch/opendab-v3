@@ -170,6 +170,34 @@ async function resolveYouTubeAudio(videoId: string): Promise<{ streamUrl: string
   }
 }
 
+export async function resolveYouTubeTrack(sourceId: string): Promise<ResolveAudioResponse> {
+  if (!RAPIDAPI_KEY) {
+    return {
+      ok: false,
+      error: 'Audio completo de YouTube no disponible: RAPIDAPI_KEY no configurada (necesaria para YouTube downloader)',
+      code: 'MISSING_RAPIDAPI_KEY',
+    };
+  }
+
+  const ytAudio = await resolveYouTubeAudio(sourceId);
+  if (ytAudio?.streamUrl) {
+    return {
+      ok: true,
+      streamUrl: ytAudio.streamUrl,
+      audioSource: 'full',
+      resolvedFrom: 'youtube-downloader',
+      originalSource: 'youtube',
+      warning: undefined,
+    };
+  }
+
+  return {
+    ok: false,
+    error: 'No se pudo obtener audio completo desde YouTube downloader',
+    code: 'YOUTUBE_DOWNLOADER_FAILED',
+  };
+}
+
 export async function searchDeezer(query: string, limit = 20): Promise<SearchResponse> {
   const warnings: string[] = [];
 

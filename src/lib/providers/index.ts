@@ -1,5 +1,5 @@
 import { searchYouTube } from './youtube';
-import { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid } from './deezer';
+import { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid, resolveYouTubeTrack } from './deezer';
 import { searchSpotify, resolveSpotifyTrack } from './spotify';
 import type { Source, Track, SearchResponse, ResolveAudioResponse } from '../../types/media';
 
@@ -43,12 +43,12 @@ export async function resolveAudio(source: Source, sourceId: string): Promise<Re
     case 'spotify':
       return resolveSpotifyTrack(sourceId);
     case 'youtube':
-      return { ok: false, error: 'YouTube no soporta resolución directa de audio', code: 'NOT_SUPPORTED' };
+      return resolveYouTubeTrack(sourceId);
     default:
       return { ok: false, error: `Fuente no soportada: ${source}`, code: 'INVALID_SOURCE' };
   }
 }
 
 export { searchYouTube } from './youtube';
-export { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid } from './deezer';
+export { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid, resolveYouTubeTrack } from './deezer';
 export { searchSpotify, resolveSpotifyTrack } from './spotify';
