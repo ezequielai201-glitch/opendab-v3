@@ -1,13 +1,11 @@
 import { searchYouTube } from './youtube';
 import { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid, resolveYouTubeTrack } from './deezer';
-import { searchSpotify, resolveSpotifyTrack } from './spotify';
 import type { Source, Track, SearchResponse, ResolveAudioResponse } from '../../types/media';
 
 export async function searchAll(query: string, limit = 20): Promise<SearchResponse> {
   const results = await Promise.allSettled([
     searchYouTube(query, limit),
     searchDeezer(query, limit),
-    searchSpotify(query, limit),
   ]);
 
   const allTracks: Track[] = [];
@@ -40,8 +38,6 @@ export async function resolveAudio(source: Source, sourceId: string): Promise<Re
   switch (source) {
     case 'deezer':
       return resolveDeezerTrackHybrid(sourceId);
-    case 'spotify':
-      return resolveSpotifyTrack(sourceId);
     case 'youtube':
       return resolveYouTubeTrack(sourceId);
     default:
@@ -51,4 +47,3 @@ export async function resolveAudio(source: Source, sourceId: string): Promise<Re
 
 export { searchYouTube } from './youtube';
 export { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid, resolveYouTubeTrack } from './deezer';
-export { searchSpotify, resolveSpotifyTrack } from './spotify';

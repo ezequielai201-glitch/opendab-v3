@@ -1,6 +1,8 @@
 'use client';
 
+import { useState, useCallback } from 'react';
 import { TrackCard } from './TrackCard';
+import { ResultsToolbar } from './ResultsToolbar';
 import type { Track } from '@/types/media';
 
 interface ResultsGridProps {
@@ -24,6 +26,17 @@ export function ResultsGrid({
   onDownload,
   downloadStates = new Map(),
 }: ResultsGridProps) {
+  const [displayTracks, setDisplayTracks] = useState<Track[]>(tracks);
+
+  // Sincronizar displayTracks cuando cambien los tracks originales (nueva búsqueda)
+  if (displayTracks.length !== tracks.length || displayTracks.some((t, i) => t.id !== tracks[i].id)) {
+    setDisplayTracks(tracks);
+  }
+
+  const handleTracksChange = useCallback((newTracks: Track[]) => {
+    setDisplayTracks(newTracks);
+  }, []);
+
   if (loading) {
     return (
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true" aria-label="Cargando resultados">
@@ -45,7 +58,7 @@ export function ResultsGrid({
     );
   }
 
-  if (tracks.length === 0) {
+  if (displayTracks.length === 0) {
     return (
       <div className="text-center py-16" role="status">
         <svg
@@ -69,29 +82,32 @@ export function ResultsGrid({
   }
 
   return (
-    <div
-      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-      role="list"
-      aria-label={`Resultados de búsqueda (${tracks.length} tracks)`}
-    >
-      {tracks.map((track) => {
-        const isPlayingTrack = currentTrackId === track.id && playing;
-        const isLoadingTrack = currentTrackId === track.id && playerLoading;
-        const downloadState = downloadStates.get(track.id);
+    <div className="space-y-4">
+      <ResultsToolbar tracks={displayTracks} onTracksChange={handleTracksChange} />
+      <div
+        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        role="list"
+        aria-label={`Resultados de búsqueda (${displayTracks.length} tracks)`}
+      >
+        {displayTracks.map((track) => {
+          const isPlayingTrack = currentTrackId === track.id && playing;
+          const isLoadingTrack = currentTrackId === track.id && playerLoading;
+          const downloadState = downloadStates.get(track.id);
 
-        return (
-          <TrackCard
-            key={track.id}
-            track={track}
-            isPlaying={isPlayingTrack}
-            isLoading={isLoadingTrack}
-            onPlay={onPlay}
-            onDownload={onDownload}
-            downloadLoading={downloadState?.loading ?? false}
-            downloadError={downloadState?.error}
-          />
-        );
-      })}
+          return (
+            <TrackCard
+              key={track.id}
+              track={track}
+              isPlaying={isPlayingTrack}
+              isLoading={isLoadingTrack}
+              onPlay={onPlay}
+              onDownload={onDownload}
+              downloadLoading={downloadState?.loading ?? false}
+              downloadError={downloadState?.error}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-export type Source = 'deezer' | 'youtube' | 'spotify';
+export type Source = 'deezer' | 'youtube';
 export type SearchSource = Source | 'all';
 
 export interface Track {

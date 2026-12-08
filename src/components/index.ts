@@ -5,6 +5,7 @@ export { Warnings } from './Warnings';
 export { ErrorDisplay } from './ErrorDisplay';
 export { TrackCard } from './TrackCard';
 export { ResultsGrid } from './ResultsGrid';
+export { ResultsToolbar } from './ResultsToolbar';
 export { PlayerBar } from './PlayerBar';
 export { SearchSection } from './SearchSection';
 export { DiagnosticProvider, useDiagnostic, type DiagnosticToast, type DiagnosticLevel } from './DiagnosticToast';

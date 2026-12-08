@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { searchAll, searchDeezer, searchYouTube, searchSpotify } from '@/lib/providers';
+import { searchAll, searchDeezer, searchYouTube } from '@/lib/providers';
 import type { SearchResponse } from '@/types/media';
 
 export async function GET(request: NextRequest): Promise<NextResponse<SearchResponse>> {
@@ -20,9 +20,6 @@ export async function GET(request: NextRequest): Promise<NextResponse<SearchResp
       break;
     case 'youtube':
       result = await searchYouTube(query, limit);
-      break;
-    case 'spotify':
-      result = await searchSpotify(query, limit);
       break;
     case 'all':
     default:

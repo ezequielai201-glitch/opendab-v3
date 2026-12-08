@@ -6,14 +6,14 @@ interface ResolveRequest {
   trackId: string;
 }
 
-function parseTrackId(trackId: string): { source: 'youtube' | 'deezer' | 'spotify'; sourceId: string } | null {
+function parseTrackId(trackId: string): { source: 'youtube' | 'deezer'; sourceId: string } | null {
   const [source, ...rest] = trackId.split(':');
   const sourceId = rest.join(':');
 
   if (!source || !sourceId) return null;
-  if (!['youtube', 'deezer', 'spotify'].includes(source)) return null;
+  if (!['youtube', 'deezer'].includes(source)) return null;
 
-  return { source: source as 'youtube' | 'deezer' | 'spotify', sourceId };
+  return { source: source as 'youtube' | 'deezer', sourceId };
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse<ResolveAudioResponse>> {

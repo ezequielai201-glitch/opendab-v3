@@ -16,13 +16,11 @@ interface TrackCardProps {
 const SOURCE_LABELS: Record<string, string> = {
   deezer: 'Deezer',
   youtube: 'YouTube',
-  spotify: 'Spotify',
 };
 
 const SOURCE_COLORS: Record<string, string> = {
   deezer: 'bg-pink-500/20 text-pink-400 border-pink-500/30',
   youtube: 'bg-red-500/20 text-red-400 border-red-500/30',
-  spotify: 'bg-green-500/20 text-green-400 border-green-500/30',
 };
 
 export function TrackCard({

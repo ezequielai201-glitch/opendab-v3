@@ -13,10 +13,6 @@ const ALLOWED_DOMAINS = [
   'api.ahmeday',
   // Ahmed API (nuevo - streamMedia)
   'ytds.api.ahmedayyad.dev',
-  // Spotify
-  'spotify.com',
-  'spotifycdn.com',
-  'scdn.co',
   // Deezer
   'deezer.com',
   'cdn.deezer.com',
