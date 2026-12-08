@@ -163,36 +163,102 @@ interface YouTubeAudioResult {
 async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult> {
   if (!RAPIDAPI_KEY) return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada' };
 
-  try {
-    const downloaderUrl = new URL(YOUTUBE_DOWNLOADER_URL);
-    downloaderUrl.searchParams.set('id', videoId);
-    downloaderUrl.searchParams.set('quality', 'highestaudio');
+  const baseHeaders = {
+    'X-RapidAPI-Key': RAPIDAPI_KEY,
+    'X-RapidAPI-Host': RAPIDAPI_HOST,
+  };
 
-    const response = await fetchWithRetry<YouTubeDownloaderResponse>(downloaderUrl.toString(), {
-      ttlMs: 300_000,
-      timeoutMs: 20000,
-      headers: {
-        'X-RapidAPI-Key': RAPIDAPI_KEY,
-        'X-RapidAPI-Host': RAPIDAPI_HOST,
+  // Intentar dos formatos comunes:
+  // 1. GET con query params (formato actual)
+  // 2. POST con JSON body (muchos endpoints RapidAPI lo requieren)
+  const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
+
+  const attempts: Array<{ name: string; url: string; init: RequestInit }> = [
+    {
+      name: 'GET con videoId',
+      url: (() => {
+        const u = new URL(YOUTUBE_DOWNLOADER_URL);
+        u.searchParams.set('id', videoId);
+        u.searchParams.set('quality', 'highestaudio');
+        return u.toString();
+      })(),
+      init: { method: 'GET', headers: baseHeaders },
+    },
+    {
+      name: 'GET con URL completa de YouTube',
+      url: (() => {
+        const u = new URL(YOUTUBE_DOWNLOADER_URL);
+        u.searchParams.set('url', youtubeUrl);
+        u.searchParams.set('quality', 'highestaudio');
+        return u.toString();
+      })(),
+      init: { method: 'GET', headers: baseHeaders },
+    },
+    {
+      name: 'POST JSON con videoId',
+      url: YOUTUBE_DOWNLOADER_URL,
+      init: {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: videoId, quality: 'highestaudio' }),
       },
-    });
+    },
+    {
+      name: 'POST JSON con URL completa',
+      url: YOUTUBE_DOWNLOADER_URL,
+      init: {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: youtubeUrl, quality: 'highestaudio' }),
+      },
+    },
+  ];
 
-    // Intentar extraer URL de varios campos posibles
-    const streamUrl = response.download_url || response.url || response.stream_url || response.direct_link;
-    const errorMsg = response.error || response.message;
+  for (const attempt of attempts) {
+    try {
+      const response = await fetch(attempt.url, {
+        ...attempt.init,
+        signal: AbortSignal.timeout(20000),
+      });
 
-    if (errorMsg) {
-      return { streamUrl: null, quality: response.quality as string | undefined, error: errorMsg };
+      const responseText = await response.text();
+      let responseData: YouTubeDownloaderResponse | null = null;
+
+      try {
+        responseData = responseText ? JSON.parse(responseText) : null;
+      } catch {
+        // No es JSON válido
+      }
+
+      if (!response.ok) {
+        // HTTP 422 u otro error: capturar body completo para diagnóstico
+        const errorDetail = responseData
+          ? ` | API response: ${JSON.stringify(responseData).slice(0, 500)}`
+          : ` | Raw body: ${responseText.slice(0, 500)}`;
+        continue; // probar siguiente formato
+      }
+
+      // Éxito: extraer URL de stream
+      const streamUrl = responseData?.download_url || responseData?.url || responseData?.stream_url || responseData?.direct_link;
+      const errorMsg = responseData?.error || responseData?.message;
+
+      if (errorMsg) {
+        return { streamUrl: null, quality: responseData?.quality as string | undefined, error: errorMsg };
+      }
+
+      if (!streamUrl) {
+        return { streamUrl: null, quality: responseData?.quality as string | undefined, error: 'Respuesta sin URL de stream' };
+      }
+
+      return { streamUrl, quality: responseData?.quality as string | undefined };
+    } catch (error) {
+      // Error de red/timeout: probar siguiente formato
+      continue;
     }
-
-    if (!streamUrl) {
-      return { streamUrl: null, quality: response.quality as string | undefined, error: 'Respuesta sin URL de stream' };
-    }
-
-    return { streamUrl, quality: response.quality as string | undefined };
-  } catch (error) {
-    return { streamUrl: null, error: error instanceof Error ? error.message : 'Error de red' };
   }
+
+  // Si llegamos aquí, todos los formatos fallaron
+  return { streamUrl: null, error: 'Todos los formatos de petición fallaron (probados: GET videoId, GET url, POST videoId, POST url). Verificar endpoint y parámetros.' };
 }
 
 export async function resolveYouTubeTrack(sourceId: string): Promise<ResolveAudioResponse> {
