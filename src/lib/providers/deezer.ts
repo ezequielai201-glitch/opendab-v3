@@ -160,6 +160,105 @@ interface YouTubeAudioResult {
   error?: string;
 }
 
+/**
+ * Busca recursivamente una URL de audio válida en la respuesta JSON.
+ * Prioriza: HTTPS, campos de audio/stream, calidad alta.
+ */
+function extractStreamUrl(data: unknown): { url: string | null; quality?: string; debugKeys: string } {
+  if (!data || typeof data !== 'object') return { url: null, debugKeys: '' };
+
+  const obj = data as Record<string, unknown>;
+  const visited = new WeakSet<object>();
+
+  // Campos directos conocidos (orden de prioridad)
+  const directFields = [
+    'download_url', 'url', 'stream_url', 'direct_link',
+    'audio_url', 'stream', 'link', 'media_url',
+    'downloadUrl', 'streamUrl', 'directLink',
+    'play_url', 'playUrl', 'file', 'source', 'src',
+  ];
+
+  // Objetos contenedores comunes
+  const containerFields = ['data', 'result', 'audio', 'stream', 'response', 'video', 'track', 'media', 'download'];
+
+  // Arrays que pueden contener formatos/streams
+  const arrayFields = ['formats', 'streams', 'links', 'items', 'sources', 'qualities', 'files', 'tracks', 'audios'];
+
+  function isValidUrl(value: unknown): value is string {
+    return typeof value === 'string' && value.startsWith('https://') && value.length > 10;
+  }
+
+  function getKeysPreview(o: object, max = 30): string {
+    return Object.keys(o).slice(0, max).join(', ');
+  }
+
+  function searchInObject(o: object, depth = 0): { url: string | null; quality?: string; from: string } {
+    if (depth > 3 || visited.has(o)) return { url: null, from: '' };
+    visited.add(o);
+
+    const record = o as Record<string, unknown>;
+
+    // 1. Buscar en campos directos
+    for (const field of directFields) {
+      const val = record[field];
+      if (isValidUrl(val)) {
+        return { url: val, quality: record.quality as string | undefined, from: field };
+      }
+      // Si es objeto, buscar dentro (ej: { download_url: { url: "..." } })
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const nested = searchInObject(val as object, depth + 1);
+        if (nested.url) return { ...nested, from: `${field}.${nested.from}` };
+      }
+    }
+
+    // 2. Buscar en contenedores anidados
+    for (const field of containerFields) {
+      const val = record[field];
+      if (val && typeof val === 'object') {
+        if (Array.isArray(val)) {
+          for (const item of val) {
+            if (item && typeof item === 'object') {
+              const nested = searchInObject(item as object, depth + 1);
+              if (nested.url) return { ...nested, from: `${field}[].${nested.from}` };
+            }
+          }
+        } else {
+          const nested = searchInObject(val as object, depth + 1);
+          if (nested.url) return { ...nested, from: `${field}.${nested.from}` };
+        }
+      }
+    }
+
+    // 3. Buscar en arrays de formatos
+    for (const field of arrayFields) {
+      const val = record[field];
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item && typeof item === 'object') {
+            // Priorizar items que parezcan audio
+            const itemRecord = item as Record<string, unknown>;
+            const isAudio = itemRecord.mime_type?.toString().includes('audio') ||
+                           itemRecord.type?.toString().includes('audio') ||
+                           itemRecord.container?.toString().includes('mp4') ||
+                           itemRecord.ext?.toString() === 'm4a' ||
+                           itemRecord.format_note?.toString().includes('audio');
+
+            const nested = searchInObject(itemRecord, depth + 1);
+            if (nested.url && isAudio) return { ...nested, from: `${field}[audio].${nested.from}` };
+            if (nested.url && depth === 0) return { ...nested, from: `${field}[].${nested.from}` };
+          }
+        }
+      }
+    }
+
+    return { url: null, from: '' };
+  }
+
+  const result = searchInObject(obj);
+  const debugInfo = `top-keys: [${getKeysPreview(obj)}]`;
+  return { url: result.url, quality: result.quality, debugKeys: debugInfo };
+}
+
 async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult> {
   if (!RAPIDAPI_KEY) return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada' };
 
@@ -168,9 +267,6 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
     'X-RapidAPI-Host': RAPIDAPI_HOST,
   };
 
-  // Intentar dos formatos comunes:
-  // 1. GET con query params (formato actual)
-  // 2. POST con JSON body (muchos endpoints RapidAPI lo requieren)
   const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
   const attempts: Array<{ name: string; url: string; init: RequestInit }> = [
@@ -231,33 +327,38 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
       }
 
       if (!response.ok) {
-        // HTTP 422 u otro error: capturar body completo para diagnóstico
         const errorDetail = responseData
           ? ` | API response: ${JSON.stringify(responseData).slice(0, 500)}`
           : ` | Raw body: ${responseText.slice(0, 500)}`;
-        continue; // probar siguiente formato
+        continue;
       }
 
-      // Éxito: extraer URL de stream
-      const streamUrl = responseData?.download_url || responseData?.url || responseData?.stream_url || responseData?.direct_link;
+      // Éxito HTTP 200: buscar URL en toda la estructura
       const errorMsg = responseData?.error || responseData?.message;
-
       if (errorMsg) {
         return { streamUrl: null, quality: responseData?.quality as string | undefined, error: errorMsg };
       }
 
+      const { url: streamUrl, quality, debugKeys } = extractStreamUrl(responseData);
+
       if (!streamUrl) {
-        return { streamUrl: null, quality: responseData?.quality as string | undefined, error: 'Respuesta sin URL de stream' };
+        // No se encontró URL: devolver diagnóstico con claves encontradas
+        const sampleKeys = responseData && typeof responseData === 'object'
+          ? Object.keys(responseData as object).slice(0, 30).join(', ')
+          : 'respuesta no-JSON o vacía';
+        return {
+          streamUrl: null,
+          quality: responseData?.quality as string | undefined,
+          error: `Respuesta 200 sin URL de stream válida. ${debugKeys}. Primeras claves: ${sampleKeys}`,
+        };
       }
 
-      return { streamUrl, quality: responseData?.quality as string | undefined };
+      return { streamUrl, quality };
     } catch (error) {
-      // Error de red/timeout: probar siguiente formato
       continue;
     }
   }
 
-  // Si llegamos aquí, todos los formatos fallaron
   return { streamUrl: null, error: 'Todos los formatos de petición fallaron (probados: GET videoId, GET url, POST videoId, POST url). Verificar endpoint y parámetros.' };
 }
 
