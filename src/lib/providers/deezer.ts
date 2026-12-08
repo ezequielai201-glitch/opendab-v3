@@ -474,6 +474,8 @@ export async function searchDeezer(query: string, limit = 20): Promise<SearchRes
     searchUrl.searchParams.set('q', query);
     searchUrl.searchParams.set('limit', String(Math.min(limit, 100)));
     searchUrl.searchParams.set('output', 'json');
+    // Ordenar por fecha de lanzamiento (más recientes primero) si la API lo soporta
+    searchUrl.searchParams.set('order', 'release_date');
 
     const response = await fetchWithRetry<DeezerSearchResponse>(searchUrl.toString(), {
       ttlMs: 300_000,

@@ -58,7 +58,16 @@ export async function GET(
       );
     }
 
-    const albums = response.data.map((album) => ({
+    // Ordenar álbumes por fecha de lanzamiento (más recientes primero)
+    const sortedAlbums = [...response.data].sort((a, b) => {
+      const dateA = new Date(a.release_date).getTime();
+      const dateB = new Date(b.release_date).getTime();
+      // Desempate estable por ID si las fechas son iguales
+      if (dateA === dateB) return a.id - b.id;
+      return dateB - dateA; // Descendente: más reciente primero
+    });
+
+    const albums = sortedAlbums.map((album) => ({
       id: `deezer:album:${album.id}`,
       title: album.title,
       artworkUrl: album.cover_big || album.cover_medium || album.cover_xl,

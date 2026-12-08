@@ -3,7 +3,7 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import type { Track } from '@/types/media';
 
-type SortField = 'title' | 'artist' | 'album' | 'duration';
+type SortField = 'title' | 'artist' | 'album' | 'duration' | 'releaseDate';
 type SortDirection = 'asc' | 'desc';
 type GroupField = 'none' | 'artist' | 'album';
 
@@ -43,6 +43,19 @@ function compareTracks(a: Track, b: Track, field: SortField, direction: SortDire
     case 'duration':
       aVal = a.duration || 0;
       bVal = b.duration || 0;
+      break;
+    case 'releaseDate':
+      // Track type doesn't have releaseDate by default; fall back to title if not present
+      const aDate = (a as Track & { releaseDate?: string }).releaseDate;
+      const bDate = (b as Track & { releaseDate?: string }).releaseDate;
+      if (aDate && bDate) {
+        aVal = new Date(aDate).getTime();
+        bVal = new Date(bDate).getTime();
+      } else {
+        // Fallback: ordenar por título si no hay fecha
+        aVal = a.title.toLowerCase();
+        bVal = b.title.toLowerCase();
+      }
       break;
   }
 
@@ -152,6 +165,7 @@ export function ResultsToolbar({ tracks, onTracksChange }: ResultsToolbarProps) 
             <option value="artist">Artista (A-Z)</option>
             <option value="album">Álbum (A-Z)</option>
             <option value="duration">Duración</option>
+            <option value="releaseDate">Fecha lanzamiento (nuevos primero)</option>
           </select>
         </div>
 
