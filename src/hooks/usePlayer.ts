@@ -130,6 +130,8 @@ export function usePlayer() {
         // Ahmed API (legacy)
         'ytds.api.ahmeday',
         'api.ahmeday',
+        // Ahmed API (nuevo - streamMedia)
+        'ytds.api.ahmedayyad.dev',
         // Spotify
         'spotify.com',
         'spotifycdn.com',

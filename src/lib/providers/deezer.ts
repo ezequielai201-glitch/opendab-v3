@@ -172,6 +172,7 @@ function extractStreamUrl(data: unknown): { url: string | null; quality?: string
 
   // Campos directos conocidos (orden de prioridad)
   const directFields = [
+    'str',  // streamMedia de youtube-video-downloader-and-stream-api
     'download_url', 'url', 'stream_url', 'direct_link',
     'audio_url', 'stream', 'link', 'media_url',
     'downloadUrl', 'streamUrl', 'directLink',
@@ -270,8 +271,9 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
   const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
   const attempts: Array<{ name: string; url: string; init: RequestInit }> = [
+    // Endpoint /stream (original)
     {
-      name: 'GET con videoId',
+      name: 'GET /stream con videoId',
       url: (() => {
         const u = new URL(YOUTUBE_DOWNLOADER_URL);
         u.searchParams.set('id', videoId);
@@ -281,7 +283,7 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
       init: { method: 'GET', headers: baseHeaders },
     },
     {
-      name: 'GET con URL completa de YouTube',
+      name: 'GET /stream con URL completa',
       url: (() => {
         const u = new URL(YOUTUBE_DOWNLOADER_URL);
         u.searchParams.set('url', youtubeUrl);
@@ -291,7 +293,7 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
       init: { method: 'GET', headers: baseHeaders },
     },
     {
-      name: 'POST JSON con videoId',
+      name: 'POST /stream JSON con videoId',
       url: YOUTUBE_DOWNLOADER_URL,
       init: {
         method: 'POST',
@@ -300,8 +302,47 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
       },
     },
     {
-      name: 'POST JSON con URL completa',
+      name: 'POST /stream JSON con URL completa',
       url: YOUTUBE_DOWNLOADER_URL,
+      init: {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: youtubeUrl, quality: 'highestaudio' }),
+      },
+    },
+    // Endpoint /streamMedia (nuevo - youtube-video-downloader-and-stream-api)
+    {
+      name: 'GET /streamMedia con videoId',
+      url: (() => {
+        const u = new URL(YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'));
+        u.searchParams.set('id', videoId);
+        u.searchParams.set('quality', 'highestaudio');
+        return u.toString();
+      })(),
+      init: { method: 'GET', headers: baseHeaders },
+    },
+    {
+      name: 'GET /streamMedia con URL completa',
+      url: (() => {
+        const u = new URL(YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'));
+        u.searchParams.set('url', youtubeUrl);
+        u.searchParams.set('quality', 'highestaudio');
+        return u.toString();
+      })(),
+      init: { method: 'GET', headers: baseHeaders },
+    },
+    {
+      name: 'POST /streamMedia JSON con videoId',
+      url: YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'),
+      init: {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: videoId, quality: 'highestaudio' }),
+      },
+    },
+    {
+      name: 'POST /streamMedia JSON con URL completa',
+      url: YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'),
       init: {
         method: 'POST',
         headers: { ...baseHeaders, 'Content-Type': 'application/json' },
