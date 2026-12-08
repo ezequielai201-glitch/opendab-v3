@@ -61,7 +61,23 @@ export async function fetchWithRetry<T>(
       }
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        const contentType = response.headers.get('content-type') || '';
+        let errorMessage = `HTTP ${response.status}: ${response.statusText}`;
+        if (contentType.includes('application/json')) {
+          try {
+            const errorData = await response.json();
+            errorMessage = errorData.error || errorData.message || errorMessage;
+          } catch {
+            // Ignore JSON parse error, use status text
+          }
+        }
+        throw new Error(errorMessage);
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const text = await response.text();
+        throw new Error(`Respuesta no-JSON (${contentType || 'sin content-type'}): ${text.slice(0, 200)}`);
       }
 
       const data = (await response.json()) as T;

@@ -54,6 +54,27 @@ export function ArtistView({ artist, onBack, onAlbumClick }: ArtistViewProps) {
       url.searchParams.set('index', String(indexRef.current));
 
       const response = await fetch(url);
+
+      if (!response.ok) {
+        const contentType = response.headers.get('content-type') || '';
+        let errorMessage = `HTTP ${response.status}: ${response.statusText}`;
+        if (contentType.includes('application/json')) {
+          try {
+            const errorData = await response.json();
+            errorMessage = errorData.error || errorData.message || errorMessage;
+          } catch {
+            // Ignore JSON parse error, use status text
+          }
+        }
+        throw new Error(errorMessage);
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const text = await response.text();
+        throw new Error(`Respuesta no-JSON (${contentType || 'sin content-type'}): ${text.slice(0, 200)}`);
+      }
+
       const data = await response.json();
 
       if (!data.ok) {
