@@ -87,6 +87,8 @@ export function usePlayer() {
         'scdn.co',
         'deezer.com',
         'cdn.deezer.com',
+        'dzcdn.net',
+        'preview.deezer.com',
       ];
       const hostname = url.hostname.toLowerCase().replace(/^www\./, '');
       const allowed = allowedDomains.some((d) => hostname === d || hostname.endsWith(`.${d}`));

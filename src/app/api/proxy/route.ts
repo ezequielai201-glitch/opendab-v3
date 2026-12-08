@@ -11,6 +11,8 @@ const ALLOWED_DOMAINS = [
   'scdn.co',
   'deezer.com',
   'cdn.deezer.com',
+  'dzcdn.net',
+  'preview.deezer.com',
 ];
 
 const PRIVATE_IP_RANGES = [

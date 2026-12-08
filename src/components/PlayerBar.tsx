@@ -72,7 +72,8 @@ export function PlayerBar({
     }
   }, [volume, onVolumeChange]);
 
-  if (!currentTrack) {
+  // Render if there's a track playing OR if there's an error to display
+  if (!currentTrack && !error) {
     return null;
   }
 
@@ -105,51 +106,62 @@ export function PlayerBar({
 
       <div className="max-w-7xl mx-auto px-4 py-3">
         <div className="grid grid-cols-[auto_1fr_auto] gap-4 items-center">
-          <div className="flex items-center gap-4 min-w-0">
-            <div
-              className="relative w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden bg-muted"
-              aria-hidden="true"
-            >
-              {currentTrack.artworkUrl ? (
-                <img
-                  src={currentTrack.artworkUrl}
-                  alt=""
-                  className="w-full h-full object-cover"
-                  loading="lazy"
-                />
-              ) : (
-                <svg className="w-full h-full text-muted-foreground/50" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
-                </svg>
-              )}
-              {loading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-                  <svg className="w-6 h-6 text-white animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+          {currentTrack && (
+            <div className="flex items-center gap-4 min-w-0">
+              <div
+                className="relative w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden bg-muted"
+                aria-hidden="true"
+              >
+                {currentTrack.artworkUrl ? (
+                  <img
+                    src={currentTrack.artworkUrl}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                ) : (
+                  <svg className="w-full h-full text-muted-foreground/50" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
                   </svg>
-                </div>
-              )}
-            </div>
-            <div className="min-w-0">
-              <p className="font-medium text-foreground truncate" title={currentTrack.title}>
-                {currentTrack.title}
-              </p>
-              <p className="text-sm text-muted-foreground truncate" title={currentTrack.artist}>
-                {currentTrack.artist}
-              </p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-primary/20 text-primary border border-primary/30">
-                  {currentTrack.source === 'deezer' ? 'Deezer' : currentTrack.source === 'youtube' ? 'YouTube' : 'Spotify'}
-                </span>
-                {currentTrack.duration && (
-                  <span className="text-xs text-muted-foreground/70">
-                    {formatTime(currentTrack.duration)}
-                  </span>
+                )}
+                {loading && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/50">
+                    <svg className="w-6 h-6 text-white animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                    </svg>
+                  </div>
                 )}
               </div>
+              <div className="min-w-0">
+                <p className="font-medium text-foreground truncate" title={currentTrack.title}>
+                  {currentTrack.title}
+                </p>
+                <p className="text-sm text-muted-foreground truncate" title={currentTrack.artist}>
+                  {currentTrack.artist}
+                </p>
+                <div className="flex items-center gap-2 mt-1">
+                  <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-primary/20 text-primary border border-primary/30">
+                    {currentTrack.source === 'deezer' ? 'Deezer' : currentTrack.source === 'youtube' ? 'YouTube' : 'Spotify'}
+                  </span>
+                  {currentTrack.duration && (
+                    <span className="text-xs text-muted-foreground/70">
+                      {formatTime(currentTrack.duration)}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
+          {!currentTrack && error && (
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-14 h-14 flex-shrink-0 rounded-lg bg-muted" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-medium text-foreground truncate">Error de reproducción</p>
+                <p className="text-sm text-muted-foreground truncate">No se pudo iniciar la pista</p>
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-col items-center gap-2 min-w-0">
             <div className="flex items-center gap-4">
@@ -157,7 +169,7 @@ export function PlayerBar({
                 onClick={onStop}
                 className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Detener"
-                disabled={!playing && progress === 0}
+                disabled={!currentTrack || (!playing && progress === 0)}
               >
                 <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M6 6h12v12H6z" />
@@ -166,10 +178,13 @@ export function PlayerBar({
 
               <button
                 onClick={playing ? onPause : onPlay}
-                disabled={loading}
-                className="p-3 rounded-full bg-primary text-primary-foreground hover:opacity-90 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                disabled={loading || !currentTrack}
+                className={`p-3 rounded-full transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                  currentTrack ? 'bg-primary text-primary-foreground hover:opacity-90' : 'bg-secondary text-muted-foreground cursor-not-allowed'
+                }`}
                 aria-label={playing ? 'Pausar' : 'Reproducir'}
                 aria-pressed={playing}
+                aria-disabled={!currentTrack}
               >
                 {loading ? (
                   <svg className="w-6 h-6 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
@@ -205,7 +220,7 @@ export function PlayerBar({
                 aria-valuemin={0}
                 aria-valuemax={duration || 100}
                 aria-valuenow={progress}
-                disabled={!isFinite(duration) || duration === 0}
+                disabled={!currentTrack || !isFinite(duration) || duration === 0}
               />
               <span className="text-xs font-mono text-muted-foreground w-10">
                 {formatTime(duration)}
