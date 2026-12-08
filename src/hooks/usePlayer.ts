@@ -92,52 +92,46 @@ export function usePlayer() {
     return () => cleanupRef.current?.();
   }, []);
 
-  const validateAndBuildProxyUrl = useCallback((streamUrl: string): string | null => {
+  interface ProxyValidationResult {
+  proxyUrl: string | null;
+  rejectedHost: string | null;
+  message: string | null;
+}
+
+  const validateAndBuildProxyUrl = useCallback((streamUrl: string): ProxyValidationResult => {
     try {
       const url = new URL(streamUrl);
-      if (url.protocol !== 'https:') return null;
+      if (url.protocol !== 'https:') return { proxyUrl: null, rejectedHost: null, message: 'Protocolo no HTTPS' };
       const allowedDomains = [
+        // YouTube / Google Video
         'googlevideo.com',
+        'redirector.googlevideo.com',
+        'manifest.googlevideo.com',
+        // YouTube thumbnails (not audio, but safe to allow)
         'i.ytimg.com',
         'yt3.ggpht.com',
+        // Ahmed API (legacy)
         'ytds.api.ahmeday',
         'api.ahmeday',
+        // Spotify
         'spotify.com',
         'spotifycdn.com',
         'scdn.co',
+        // Deezer
         'deezer.com',
         'cdn.deezer.com',
         'dzcdn.net',
         'preview.deezer.com',
-        'manifest.googlevideo.com',
-        'rr1---sn-',
-        'rr2---sn-',
-        'rr3---sn-',
-        'rr4---sn-',
-        'rr5---sn-',
-        'rr6---sn-',
-        'rr7---sn-',
-        'rr8---sn-',
-        'rr9---sn-',
-        'rr10---sn-',
-        'rr11---sn-',
-        'rr12---sn-',
-        'rr13---sn-',
-        'rr14---sn-',
-        'rr15---sn-',
-        'rr16---sn-',
-        'rr17---sn-',
-        'rr18---sn-',
-        'rr19---sn-',
-        'rr20---sn-',
-        'redirector.googlevideo.com',
       ];
       const hostname = url.hostname.toLowerCase().replace(/^www\./, '');
       const allowed = allowedDomains.some((d) => hostname === d || hostname.endsWith(`.${d}`));
-      if (!allowed) return null;
-      return `/api/proxy?url=${encodeURIComponent(streamUrl)}`;
+      if (!allowed) {
+        const msg = 'URL de origen no permitida (dominio no en whitelist)';
+        return { proxyUrl: null, rejectedHost: hostname, message: msg };
+      }
+      return { proxyUrl: `/api/proxy?url=${encodeURIComponent(streamUrl)}`, rejectedHost: null, message: null };
     } catch {
-      return null;
+      return { proxyUrl: null, rejectedHost: null, message: 'URL inválida' };
     }
   }, []);
 
@@ -149,20 +143,22 @@ export function usePlayer() {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const proxyUrl = validateAndBuildProxyUrl(streamUrl);
-    if (!proxyUrl) {
-      const msg = 'URL de origen no permitida (dominio no en whitelist)';
-      setState((prev) => ({ ...prev, error: msg, loading: false }));
+    const validation = validateAndBuildProxyUrl(streamUrl);
+    if (!validation.proxyUrl) {
+      const msg = validation.message || 'URL de origen no permitida (dominio no en whitelist)';
+      const rejectedHost = validation.rejectedHost ? ` (dominio rechazado: ${validation.rejectedHost})` : '';
+      setState((prev) => ({ ...prev, error: msg + rejectedHost, loading: false }));
       emitDiagnostic({
         action: 'Reproducir',
         trackId,
         step: 'validateAndBuildProxyUrl',
-        message: msg,
-        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominios permitidos: googlevideo.com, i.ytimg.com, yt3.ggpht.com, ytds.api.ahmeday, api.ahmeday, spotify.com, spotifycdn.com, scdn.co, deezer.com, cdn.deezer.com, dzcdn.net, preview.deezer.com`,
+        message: msg + rejectedHost,
+        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominio rechazado: ${validation.rejectedHost || 'N/A'}\nDominios permitidos: googlevideo.com, redirector.googlevideo.com, manifest.googlevideo.com, i.ytimg.com, yt3.ggpht.com, ytds.api.ahmeday, api.ahmeday, spotify.com, spotifycdn.com, scdn.co, deezer.com, cdn.deezer.com, dzcdn.net, preview.deezer.com`,
         level: 'error',
       });
       return;
     }
+    const proxyUrl = validation.proxyUrl;
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
     emitDiagnostic({
@@ -263,20 +259,22 @@ export function usePlayer() {
   }, []);
 
   const download = useCallback(async (trackId: string, streamUrl: string, filename: string): Promise<boolean> => {
-    const proxyUrl = validateAndBuildProxyUrl(streamUrl);
-    if (!proxyUrl) {
-      const msg = 'URL de origen no permitida para descarga (dominio no en whitelist)';
-      setState((prev) => ({ ...prev, error: msg }));
+    const validation = validateAndBuildProxyUrl(streamUrl);
+    if (!validation.proxyUrl) {
+      const msg = validation.message || 'URL de origen no permitida para descarga (dominio no en whitelist)';
+      const rejectedHost = validation.rejectedHost ? ` (dominio rechazado: ${validation.rejectedHost})` : '';
+      setState((prev) => ({ ...prev, error: msg + rejectedHost }));
       emitDiagnostic({
         action: 'Descargar',
         trackId,
         step: 'validateAndBuildProxyUrl',
-        message: msg,
-        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)`,
+        message: msg + rejectedHost,
+        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominio rechazado: ${validation.rejectedHost || 'N/A'}\nDominios permitidos: googlevideo.com, redirector.googlevideo.com, manifest.googlevideo.com, i.ytimg.com, yt3.ggpht.com, ytds.api.ahmeday, api.ahmeday, spotify.com, spotifycdn.com, scdn.co, deezer.com, cdn.deezer.com, dzcdn.net, preview.deezer.com`,
         level: 'error',
       });
       return false;
     }
+    const proxyUrl = validation.proxyUrl;
 
     // Add download parameter to trigger Content-Disposition: attachment
     const downloadUrl = `${proxyUrl}&download=1`;

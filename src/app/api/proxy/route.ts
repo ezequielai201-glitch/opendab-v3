@@ -1,20 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const ALLOWED_DOMAINS = [
+  // YouTube / Google Video
   'googlevideo.com',
+  'redirector.googlevideo.com',
+  'manifest.googlevideo.com',
+  // YouTube thumbnails (not audio, but safe to allow)
   'i.ytimg.com',
   'yt3.ggpht.com',
+  // Ahmed API (legacy)
   'ytds.api.ahmeday',
   'api.ahmeday',
+  // Spotify
   'spotify.com',
   'spotifycdn.com',
   'scdn.co',
+  // Deezer
   'deezer.com',
   'cdn.deezer.com',
   'dzcdn.net',
   'preview.deezer.com',
-  'manifest.googlevideo.com',
-  'redirector.googlevideo.com',
 ];
 
 const PRIVATE_IP_RANGES = [
