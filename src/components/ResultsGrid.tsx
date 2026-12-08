@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { TrackCard } from './TrackCard';
 import { ResultsToolbar } from './ResultsToolbar';
 import type { Track } from '@/types/media';
@@ -27,11 +27,18 @@ export function ResultsGrid({
   downloadStates = new Map(),
 }: ResultsGridProps) {
   const [displayTracks, setDisplayTracks] = useState<Track[]>(tracks);
+  const prevTracksRef = useRef<Track[]>(tracks);
 
   // Sincronizar displayTracks cuando cambien los tracks originales (nueva búsqueda)
-  if (displayTracks.length !== tracks.length || displayTracks.some((t, i) => t.id !== tracks[i].id)) {
-    setDisplayTracks(tracks);
-  }
+  useEffect(() => {
+    const prevTracks = prevTracksRef.current;
+    const hasChanged = prevTracks.length !== tracks.length ||
+      prevTracks.some((t, i) => t.id !== tracks[i].id);
+    if (hasChanged) {
+      prevTracksRef.current = tracks;
+      setDisplayTracks(tracks);
+    }
+  }, [tracks]);
 
   const handleTracksChange = useCallback((newTracks: Track[]) => {
     setDisplayTracks(newTracks);

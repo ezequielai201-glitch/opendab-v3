@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import type { Track } from '@/types/media';
 
 type SortField = 'title' | 'artist' | 'album' | 'duration';
@@ -95,19 +95,21 @@ export function ResultsToolbar({ tracks, onTracksChange }: ResultsToolbarProps) 
       .map(([key, tracks]) => ({ key, tracks }));
   }, [sortedTracks, groupField]);
 
+  const flatTracks = useMemo(() => groupedTracks.flatMap((g) => g.tracks), [groupedTracks]);
+
+  // Notificar al padre solo cuando flatTracks cambie realmente (evita bucles durante render)
+  useEffect(() => {
+    const hasChanged = flatTracks.length !== tracks.length ||
+      flatTracks.some((t, i) => t.id !== tracks[i]?.id);
+    if (hasChanged) {
+      onTracksChange(flatTracks);
+    }
+  }, [flatTracks, tracks, onTracksChange]);
+
   const handleSort = useCallback((field: SortField) => {
     setSortDirection((prev) => (prev === 'asc' && sortField === field ? 'desc' : 'asc'));
     setSortField(field);
   }, [sortField]);
-
-  const flatTracks = groupedTracks.flatMap((g) => g.tracks);
-
-  // Solo actualizar si el orden cambió
-  if (flatTracks.length === tracks.length && flatTracks.every((t, i) => t.id === tracks[i].id)) {
-    // No cambio
-  } else {
-    onTracksChange(flatTracks);
-  }
 
   return (
     <div className="flex flex-col sm:flex-row gap-3 mb-4 p-3 bg-card border border-card-border rounded-xl">
