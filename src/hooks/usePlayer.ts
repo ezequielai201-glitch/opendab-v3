@@ -13,6 +13,17 @@ interface UsePlayerState {
   loading: boolean;
 }
 
+interface DiagnosticEvent {
+  action: string;
+  trackId?: string;
+  trackTitle?: string;
+  source?: string;
+  step: string;
+  message: string;
+  details?: string;
+  level: 'error' | 'warning' | 'info';
+}
+
 export function usePlayer() {
   const [state, setState] = useState<UsePlayerState>({
     playing: false,
@@ -26,6 +37,15 @@ export function usePlayer() {
   });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const onDiagnosticRef = useRef<(event: DiagnosticEvent) => void>(null);
+
+  const setOnDiagnostic = useCallback((cb: (event: DiagnosticEvent) => void) => {
+    onDiagnosticRef.current = cb;
+  }, []);
+
+  const emitDiagnostic = useCallback((event: DiagnosticEvent) => {
+    onDiagnosticRef.current?.(event);
+  }, []);
 
   useEffect(() => {
     const audio = new Audio();
@@ -109,19 +129,45 @@ export function usePlayer() {
 
     const proxyUrl = validateAndBuildProxyUrl(streamUrl);
     if (!proxyUrl) {
-      setState((prev) => ({ ...prev, error: 'URL de origen no permitida', loading: false }));
+      const msg = 'URL de origen no permitida (dominio no en whitelist)';
+      setState((prev) => ({ ...prev, error: msg, loading: false }));
+      emitDiagnostic({
+        action: 'Reproducir',
+        trackId,
+        step: 'validateAndBuildProxyUrl',
+        message: msg,
+        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominios permitidos: googlevideo.com, i.ytimg.com, yt3.ggpht.com, ytds.api.ahmeday, api.ahmeday, spotify.com, spotifycdn.com, scdn.co, deezer.com, cdn.deezer.com, dzcdn.net, preview.deezer.com`,
+        level: 'error',
+      });
       return;
     }
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
+    emitDiagnostic({
+      action: 'Reproducir',
+      trackId,
+      step: 'proxy HEAD request',
+      message: 'Verificando stream en proxy...',
+      details: `proxyUrl: ${proxyUrl}`,
+      level: 'info',
+    });
 
     try {
       const response = await fetch(proxyUrl, { method: 'HEAD' });
       if (!response.ok) {
         throw new Error(`Origen: ${response.status}`);
       }
-    } catch {
-      setState((prev) => ({ ...prev, loading: false, error: 'No se pudo verificar el stream' }));
+    } catch (err) {
+      const msg = 'No se pudo verificar el stream (HEAD falló)';
+      setState((prev) => ({ ...prev, loading: false, error: msg }));
+      emitDiagnostic({
+        action: 'Reproducir',
+        trackId,
+        step: 'proxy HEAD request',
+        message: msg,
+        details: `proxyUrl: ${proxyUrl}\nError: ${err instanceof Error ? err.message : 'Error de red'}`,
+        level: 'error',
+      });
       return;
     }
 
@@ -139,6 +185,14 @@ export function usePlayer() {
         progress: 0,
         error: null,
       }));
+      emitDiagnostic({
+        action: 'Reproducir',
+        trackId,
+        step: 'audio.play()',
+        message: 'Reproducción iniciada',
+        details: `proxyUrl: ${proxyUrl}\nvolume: ${state.volume}`,
+        level: 'info',
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al reproducir';
       setState((prev) => ({
@@ -147,8 +201,16 @@ export function usePlayer() {
         loading: false,
         error: message,
       }));
+      emitDiagnostic({
+        action: 'Reproducir',
+        trackId,
+        step: 'audio.play()',
+        message: `Excepción en audio.play(): ${message}`,
+        details: `proxyUrl: ${proxyUrl}\nError: ${message}\nNombre: ${error instanceof Error ? error.name : 'Unknown'}`,
+        level: 'error',
+      });
     }
-  }, [state.volume, validateAndBuildProxyUrl]);
+  }, [state.volume, validateAndBuildProxyUrl, emitDiagnostic]);
 
   const pause = useCallback(() => {
     audioRef.current?.pause();
@@ -181,7 +243,16 @@ export function usePlayer() {
   const download = useCallback(async (trackId: string, streamUrl: string, filename: string): Promise<boolean> => {
     const proxyUrl = validateAndBuildProxyUrl(streamUrl);
     if (!proxyUrl) {
-      setState((prev) => ({ ...prev, error: 'URL de origen no permitida para descarga' }));
+      const msg = 'URL de origen no permitida para descarga (dominio no en whitelist)';
+      setState((prev) => ({ ...prev, error: msg }));
+      emitDiagnostic({
+        action: 'Descargar',
+        trackId,
+        step: 'validateAndBuildProxyUrl',
+        message: msg,
+        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)`,
+        level: 'error',
+      });
       return false;
     }
 
@@ -189,6 +260,14 @@ export function usePlayer() {
     const downloadUrl = `${proxyUrl}&download=1`;
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
+    emitDiagnostic({
+      action: 'Descargar',
+      trackId,
+      step: 'fetch download',
+      message: 'Iniciando descarga...',
+      details: `downloadUrl: ${downloadUrl}\nfilename: ${filename}`,
+      level: 'info',
+    });
 
     try {
       const response = await fetch(downloadUrl);
@@ -207,16 +286,33 @@ export function usePlayer() {
       URL.revokeObjectURL(url);
 
       setState((prev) => ({ ...prev, loading: false }));
+      emitDiagnostic({
+        action: 'Descargar',
+        trackId,
+        step: 'fetch download',
+        message: 'Descarga completada',
+        details: `filename: ${filename}\nblob size: ${blob.size} bytes\ntype: ${blob.type}`,
+        level: 'info',
+      });
       return true;
     } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error en descarga';
       setState((prev) => ({
         ...prev,
         loading: false,
-        error: error instanceof Error ? error.message : 'Error en descarga',
+        error: message,
       }));
+      emitDiagnostic({
+        action: 'Descargar',
+        trackId,
+        step: 'fetch download',
+        message: `Excepción en descarga: ${message}`,
+        details: `downloadUrl: ${downloadUrl}\nError: ${message}`,
+        level: 'error',
+      });
       return false;
     }
-  }, [validateAndBuildProxyUrl]);
+  }, [validateAndBuildProxyUrl, emitDiagnostic]);
 
-  return { ...state, play, pause, stop, seek, setVolume, download, setError };
+  return { ...state, play, pause, stop, seek, setVolume, download, setError, setOnDiagnostic };
 }

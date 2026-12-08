@@ -7,3 +7,4 @@ export { TrackCard } from './TrackCard';
 export { ResultsGrid } from './ResultsGrid';
 export { PlayerBar } from './PlayerBar';
 export { SearchSection } from './SearchSection';
+export { DiagnosticProvider, useDiagnostic, type DiagnosticToast, type DiagnosticLevel } from './DiagnosticToast';
