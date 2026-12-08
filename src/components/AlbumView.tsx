@@ -41,6 +41,14 @@ export function AlbumView({
   const isValidAlbumId = !isNaN(numericAlbumId) && numericAlbumId > 0;
   const albumId = isValidAlbumId ? String(numericAlbumId) : rawAlbumId;
 
+  // Datos de fallback del álbum padre
+  const fallbackAlbumTitle = album.title ?? 'Álbum sin título';
+  const fallbackArtistName = album.artistName ?? 'Artista desconocido';
+  const fallbackArtworkUrl = album.artworkUrl;
+  const fallbackReleaseDate = album.releaseDate ?? '';
+  const fallbackTrackCount = album.trackCount ?? 0;
+  const fallbackType = album.type ?? 'album';
+
   const fetchTracks = useCallback(async () => {
     // Validar albumId antes de hacer la petición
     if (!isValidAlbumId) {
@@ -99,7 +107,7 @@ export function AlbumView({
   useEffect(() => {
     const prevTracks = prevTracksRef.current;
     const hasChanged = prevTracks.length !== tracks.length ||
-      prevTracks.some((t, i) => t.id !== tracks[i].id);
+      prevTracks.some((t, i) => t.id !== tracks[i]?.id);
     if (hasChanged) {
       prevTracksRef.current = tracks;
       setDisplayTracks(tracks);
@@ -135,7 +143,7 @@ export function AlbumView({
           </button>
           <div>
             <p className="text-sm text-muted-foreground">Cargando...</p>
-            <h1 className="text-2xl font-bold truncate">{album.title}</h1>
+            <h1 className="text-2xl font-bold truncate">{fallbackAlbumTitle}</h1>
           </div>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true" aria-label="Cargando temas">
@@ -172,8 +180,8 @@ export function AlbumView({
             </svg>
           </button>
           <div>
-            <p className="text-sm text-muted-foreground">{album.artistName}</p>
-            <h1 className="text-2xl font-bold truncate">{album.title}</h1>
+            <p className="text-sm text-muted-foreground">{fallbackArtistName}</p>
+            <h1 className="text-2xl font-bold truncate">{fallbackAlbumTitle}</h1>
           </div>
         </div>
         <div className="p-4 bg-destructive/10 border border-destructive/30 rounded-xl text-destructive" role="alert">
@@ -204,17 +212,17 @@ export function AlbumView({
             </svg>
           </button>
           <div className="flex items-center gap-4">
-            {album.artworkUrl && (
+            {fallbackArtworkUrl && (
               <img
-                src={album.artworkUrl}
+                src={fallbackArtworkUrl}
                 alt=""
                 className="w-20 h-20 rounded-xl object-cover"
                 loading="lazy"
               />
             )}
             <div>
-              <p className="text-sm text-muted-foreground">{album.artistName}</p>
-              <h1 className="text-2xl font-bold truncate">{album.title}</h1>
+              <p className="text-sm text-muted-foreground">{fallbackArtistName}</p>
+              <h1 className="text-2xl font-bold truncate">{fallbackAlbumTitle}</h1>
             </div>
           </div>
         </div>
@@ -253,19 +261,19 @@ export function AlbumView({
           </svg>
         </button>
         <div className="flex items-center gap-4 flex-1 min-w-0">
-          {album.artworkUrl && (
+          {fallbackArtworkUrl && (
             <img
-              src={album.artworkUrl}
+              src={fallbackArtworkUrl}
               alt=""
               className="w-24 h-24 rounded-xl object-cover flex-shrink-0"
               loading="lazy"
             />
           )}
           <div className="min-w-0">
-            <p className="text-sm text-muted-foreground">{album.artistName}</p>
-            <h1 className="text-2xl font-bold truncate">{album.title}</h1>
+            <p className="text-sm text-muted-foreground">{fallbackArtistName}</p>
+            <h1 className="text-2xl font-bold truncate">{fallbackAlbumTitle}</h1>
             <p className="text-sm text-muted-foreground mt-1">
-              {formatDate(album.releaseDate)} • {album.trackCount} tema{album.trackCount !== 1 ? 's' : ''} • {album.type === 'album' ? 'Álbum' : album.type === 'ep' ? 'EP' : album.type === 'single' ? 'Single' : album.type}
+              {formatDate(fallbackReleaseDate)} • {fallbackTrackCount} tema{fallbackTrackCount !== 1 ? 's' : ''} • {fallbackType === 'album' ? 'Álbum' : fallbackType === 'ep' ? 'EP' : fallbackType === 'single' ? 'Single' : fallbackType}
             </p>
           </div>
         </div>
@@ -277,7 +285,7 @@ export function AlbumView({
         <div
           className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
           role="list"
-          aria-label={`Temas de ${album.title} (${displayTracks.length} tracks)`}
+          aria-label={`Temas de ${fallbackAlbumTitle} (${displayTracks.length} tracks)`}
         >
           {displayTracks.map((track) => {
             const isPlayingTrack = currentTrackId === track.id && playing;

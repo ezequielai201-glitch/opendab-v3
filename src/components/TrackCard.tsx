@@ -46,6 +46,15 @@ export function TrackCard({
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  // Safe access to track properties with fallbacks
+  const trackTitle = track.title ?? 'Tema sin título';
+  const trackArtist = track.artist ?? 'Artista desconocido';
+  const trackArtistId = track.artistId;
+  const trackAlbum = track.album;
+  const trackAlbumId = track.albumId;
+  const trackArtworkUrl = track.artworkUrl;
+  const trackDuration = track.duration;
+
   const sourceLabel = SOURCE_LABELS[track.source] || track.source;
   const sourceColor = SOURCE_COLORS[track.source] || 'bg-muted text-muted-foreground border-border';
 
@@ -56,9 +65,9 @@ export function TrackCard({
       onMouseLeave={() => setShowOverlay(false)}
     >
       <div className="relative aspect-square bg-muted overflow-hidden rounded-t-2xl">
-        {!imageError && track.artworkUrl ? (
+        {!imageError && trackArtworkUrl ? (
           <img
-            src={track.artworkUrl}
+            src={trackArtworkUrl}
             alt=""
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
             loading="lazy"
@@ -72,7 +81,7 @@ export function TrackCard({
               viewBox="0 0 24 24"
               aria-hidden="true"
             >
-              <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+              <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4-4 4-1.79 4-4V7h4V3h-6z" />
             </svg>
           </div>
         )}
@@ -89,7 +98,7 @@ export function TrackCard({
                 ? 'bg-green-500 scale-100'
                 : 'bg-primary scale-100 hover:scale-110'
             } disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black/50`}
-            aria-label={isPlaying ? `Pausar ${track.title}` : `Reproducir ${track.title}`}
+            aria-label={isPlaying ? `Pausar ${trackTitle}` : `Reproducir ${trackTitle}`}
             aria-pressed={isPlaying}
           >
             {isLoading ? (
@@ -120,9 +129,9 @@ export function TrackCard({
           </button>
         </div>
 
-        {track.duration && (
+        {trackDuration && (
           <div className="absolute bottom-3 right-3 px-2 py-1 text-xs font-medium text-white bg-black/70 rounded">
-            {formatDuration(track.duration)}
+            {formatDuration(trackDuration)}
           </div>
         )}
       </div>
@@ -136,43 +145,43 @@ export function TrackCard({
             {sourceLabel}
           </span>
         </div>
-        <h3 className="font-semibold text-foreground truncate" title={track.title}>
-          {track.title}
+        <h3 className="font-semibold text-foreground truncate" title={trackTitle}>
+          {trackTitle}
         </h3>
-        {onArtistClick && track.artistId ? (
+        {onArtistClick && trackArtistId ? (
           <button
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onArtistClick(track.artist, track.artistId);
+              onArtistClick(trackArtist, trackArtistId);
             }}
             className="text-sm text-muted-foreground hover:text-primary transition-colors truncate focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
-            title={track.artist}
-            aria-label={`Ver artista ${track.artist}`}
+            title={trackArtist}
+            aria-label={`Ver artista ${trackArtist}`}
           >
-            {track.artist}
+            {trackArtist}
           </button>
         ) : (
-          <p className="text-sm text-muted-foreground truncate" title={track.artist}>
-            {track.artist}
+          <p className="text-sm text-muted-foreground truncate" title={trackArtist}>
+            {trackArtist}
           </p>
         )}
-        {track.album && onAlbumClick && track.albumId ? (
+        {trackAlbum && onAlbumClick && trackAlbumId ? (
           <button
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onAlbumClick(track.album as string, track.albumId);
+              onAlbumClick(trackAlbum, trackAlbumId);
             }}
             className="text-xs text-muted-foreground/70 hover:text-primary transition-colors truncate focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
-            title={track.album}
-            aria-label={`Ver álbum ${track.album}`}
+            title={trackAlbum}
+            aria-label={`Ver álbum ${trackAlbum}`}
           >
-            {track.album}
+            {trackAlbum}
           </button>
-        ) : track.album ? (
-          <p className="text-xs text-muted-foreground/70 truncate" title={track.album}>
-            {track.album}
+        ) : trackAlbum ? (
+          <p className="text-xs text-muted-foreground/70 truncate" title={trackAlbum}>
+            {trackAlbum}
           </p>
         ) : null}
 
@@ -186,7 +195,7 @@ export function TrackCard({
                   ? 'bg-green-500 text-white hover:bg-green-600'
                   : 'bg-secondary text-foreground hover:bg-accent'
               } disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background`}
-              aria-label={isPlaying ? `Pausar ${track.title}` : `Reproducir ${track.title}`}
+              aria-label={isPlaying ? `Pausar ${trackTitle}` : `Reproducir ${trackTitle}`}
             >
               {isLoading ? (
                 <>
@@ -235,7 +244,7 @@ export function TrackCard({
                 ? 'bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive/20'
                 : 'bg-secondary text-foreground border-border hover:bg-accent hover:border-primary/50'
             } disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background`}
-            aria-label={downloadLoading ? `Descargando ${track.title}` : downloadError ? `Error al descargar ${track.title}` : `Descargar ${track.title}`}
+            aria-label={downloadLoading ? `Descargando ${trackTitle}` : downloadError ? `Error al descargar ${trackTitle}` : `Descargar ${trackTitle}`}
           >
             {downloadLoading ? (
               <>

@@ -6,11 +6,11 @@ const DEEZER_API_BASE = 'https://api.deezer.com';
 interface DeezerTrack {
   id: number;
   title: string;
-  artist: { id: number; name: string };
-  album: { id: number; title: string; cover_medium: string; cover_big: string; cover_xl: string };
-  duration: number;
-  preview: string;
-  track_position: number;
+  artist?: { id: number; name: string };
+  album?: { id: number; title: string; cover_medium?: string; cover_big?: string; cover_xl?: string };
+  duration?: number;
+  preview?: string;
+  track_position?: number;
 }
 
 interface DeezerAlbumTracksResponse {
@@ -23,13 +23,13 @@ interface DeezerAlbumTracksResponse {
 interface DeezerAlbumResponse {
   id: number;
   title: string;
-  cover_medium: string;
-  cover_big: string;
-  cover_xl: string;
-  release_date: string;
-  nb_tracks: number;
-  type: string;
-  artist: { id: number; name: string };
+  cover_medium?: string;
+  cover_big?: string;
+  cover_xl?: string;
+  release_date?: string;
+  nb_tracks?: number;
+  type?: string;
+  artist?: { id: number; name: string };
   error?: { message: string; code: number };
 }
 
@@ -72,17 +72,18 @@ export async function GET(
       timeoutMs: 5000,
     });
 
-    // Si /album/{id}/tracks devuelve 404 o error, intentar obtener info del álbum con /album/{id}
-    // para validar que existe y manejar el caso limpiamente
+    // Obtener datos del álbum padre para fallback (cover, artist, etc.)
+    const albumUrl = new URL(`${DEEZER_API_BASE}/album/${numericAlbumId}`);
+    albumUrl.searchParams.set('output', 'json');
+    const albumResponse = await fetchWithRetry<DeezerAlbumResponse>(albumUrl.toString(), {
+      ttlMs: 300_000,
+      timeoutMs: 5000,
+    });
+
+    const parentAlbum = albumResponse.error ? null : albumResponse;
+
+    // Si /album/{id}/tracks devuelve 404 o error, usar datos del álbum padre
     if (response.error && response.error.code === 404) {
-      const albumUrl = new URL(`${DEEZER_API_BASE}/album/${numericAlbumId}`);
-      albumUrl.searchParams.set('output', 'json');
-
-      const albumResponse = await fetchWithRetry<DeezerAlbumResponse>(albumUrl.toString(), {
-        ttlMs: 300_000,
-        timeoutMs: 5000,
-      });
-
       if (albumResponse.error) {
         return NextResponse.json(
           { ok: false, error: `Álbum no encontrado: ${albumResponse.error.message}`, code: 'ALBUM_NOT_FOUND' },
@@ -91,7 +92,6 @@ export async function GET(
       }
 
       // Álbum existe pero no tiene tracks (o endpoint tracks falla)
-      // Devolver array vacío en lugar de error
       return NextResponse.json(
         { ok: true, tracks: [], total: 0 },
         {
@@ -109,18 +109,25 @@ export async function GET(
       );
     }
 
+    // Fallback data from parent album
+    const fallbackAlbumTitle = parentAlbum?.title ?? 'Álbum sin título';
+    const fallbackAlbumId = parentAlbum?.id ?? numericAlbumId;
+    const fallbackArtistName = parentAlbum?.artist?.name ?? 'Artista desconocido';
+    const fallbackArtistId = parentAlbum?.artist?.id ?? 0;
+    const fallbackCoverUrl = parentAlbum?.cover_big ?? parentAlbum?.cover_medium ?? parentAlbum?.cover_xl;
+
     const tracks = response.data.map((track) => ({
       id: `deezer:${track.id}`,
-      title: track.title,
-      artist: track.artist.name,
-      artistId: track.artist.id,
-      album: track.album.title,
-      albumId: track.album.id,
-      duration: track.duration,
-      artworkUrl: track.album.cover_big || track.album.cover_medium || track.album.cover_xl,
+      title: track.title ?? 'Tema sin título',
+      artist: track.artist?.name ?? fallbackArtistName,
+      artistId: track.artist?.id ?? fallbackArtistId,
+      album: track.album?.title ?? fallbackAlbumTitle,
+      albumId: track.album?.id ?? fallbackAlbumId,
+      duration: track.duration ?? 0,
+      artworkUrl: track.album?.cover_big ?? track.album?.cover_medium ?? track.album?.cover_xl ?? fallbackCoverUrl,
       source: 'deezer' as const,
       sourceId: String(track.id),
-      trackPosition: track.track_position,
+      trackPosition: track.track_position ?? 0,
     }));
 
     // Ordenar por posición en el álbum
