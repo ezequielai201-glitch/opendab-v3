@@ -25,12 +25,26 @@ interface DiagnosticContextValue {
 
 const DiagnosticContext = React.createContext<DiagnosticContextValue | null>(null);
 
+// Máximo de toasts simultáneos
+const MAX_TOASTS = 2;
+
 export function DiagnosticProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<DiagnosticToast[]>([]);
 
   const addToast = (toast: Omit<DiagnosticToast, 'id' | 'timestamp'>) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    setToasts(prev => [...prev, { ...toast, id, timestamp: Date.now() }]);
+    // Evitar duplicados: misma acción + mismo mensaje
+    setToasts(prev => {
+      const isDuplicate = prev.some(
+        t => t.action === toast.action && t.message === toast.message && t.level === toast.level
+      );
+      if (isDuplicate) return prev;
+
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      const newToast = { ...toast, id, timestamp: Date.now() };
+      const updated = [...prev, newToast];
+      // Mantener solo los últimos MAX_TOASTS
+      return updated.slice(-MAX_TOASTS);
+    });
   };
 
   const dismissToast = (id: string) => {
@@ -95,7 +109,7 @@ function DiagnosticToastList({ toasts, onDismiss }: { toasts: DiagnosticToast[];
       aria-label="Notificaciones del sistema"
       aria-live="polite"
     >
-      {toasts.slice(-5).map((toast) => (
+      {toasts.map((toast) => (
         <div
           key={toast.id}
           className={`pointer-events-auto flex items-start gap-3 p-4 rounded-xl border shadow-lg animate-slide-in ${LEVEL_STYLES[toast.level].bg} ${LEVEL_STYLES[toast.level].border}`}

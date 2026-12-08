@@ -185,14 +185,7 @@ export function usePlayer() {
     const proxyUrl = validation.proxyUrl;
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
-    emitDiagnostic({
-      action: 'Reproducir',
-      trackId,
-      step: 'proxy HEAD request',
-      message: 'Verificando stream en proxy...',
-      details: `proxyUrl: ${proxyUrl}`,
-      level: 'info',
-    });
+    // Sin toast informativo para verificación de proxy
 
     try {
       const response = await fetch(proxyUrl, { method: 'HEAD' });
@@ -227,14 +220,7 @@ export function usePlayer() {
         progress: 0,
         error: null,
       }));
-      emitDiagnostic({
-        action: 'Reproducir',
-        trackId,
-        step: 'audio.play()',
-        message: 'Reproducción iniciada',
-        details: `proxyUrl: ${proxyUrl}\nvolume: ${state.volume}`,
-        level: 'info',
-      });
+      // Sin toast informativo para reproducción iniciada
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al reproducir';
       setState((prev) => ({
@@ -304,14 +290,7 @@ export function usePlayer() {
     const downloadUrl = `${proxyUrl}&download=1`;
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
-    emitDiagnostic({
-      action: 'Descargar',
-      trackId,
-      step: 'fetch download',
-      message: 'Iniciando descarga...',
-      details: `downloadUrl: ${downloadUrl}\nfilename: ${filename}`,
-      level: 'info',
-    });
+    // Sin toast informativo para inicio de descarga
 
     try {
       const response = await fetch(downloadUrl);
@@ -330,14 +309,7 @@ export function usePlayer() {
       URL.revokeObjectURL(url);
 
       setState((prev) => ({ ...prev, loading: false }));
-      emitDiagnostic({
-        action: 'Descargar',
-        trackId,
-        step: 'fetch download',
-        message: 'Descarga completada',
-        details: `filename: ${filename}\nblob size: ${blob.size} bytes\ntype: ${blob.type}`,
-        level: 'info',
-      });
+      // Sin toast informativo para descarga completada
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error en descarga';
