@@ -2,6 +2,21 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 
+export interface QueueTrack {
+  id: string;
+  title: string;
+  artist: string;
+  artistId?: number;
+  album?: string;
+  albumId?: number;
+  duration?: number;
+  artworkUrl?: string;
+  source: 'deezer' | 'youtube';
+  sourceId: string;
+  trackPosition?: number;
+  streamUrl?: string; // resolved stream URL for immediate playback
+}
+
 interface UsePlayerState {
   playing: boolean;
   currentTrackId: string | null;
@@ -11,6 +26,10 @@ interface UsePlayerState {
   volume: number;
   error: string | null;
   loading: boolean;
+  queue: QueueTrack[];
+  currentIndex: number;
+  shuffle: boolean;
+  repeat: 'off' | 'all' | 'one';
 }
 
 interface DiagnosticEvent {
@@ -34,10 +53,16 @@ export function usePlayer() {
     volume: 1,
     error: null,
     loading: false,
+    queue: [],
+    currentIndex: -1,
+    shuffle: false,
+    repeat: 'off',
   });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const onDiagnosticRef = useRef<(event: DiagnosticEvent) => void>(null);
+  const isTransitioningRef = useRef(false);
+  const recentlyPlayedRef = useRef<Set<string>>(new Set());
 
   const setOnDiagnostic = useCallback((cb: (event: DiagnosticEvent) => void) => {
     onDiagnosticRef.current = cb;
@@ -58,7 +83,10 @@ export function usePlayer() {
       setState((prev) => ({ ...prev, duration: audio.duration }));
     };
     const onEnded = () => {
-      setState((prev) => ({ ...prev, playing: false, progress: 0 }));
+      // Only auto-advance if not manually transitioning
+      if (!isTransitioningRef.current) {
+        playNext();
+      }
     };
     const onError = () => {
       setState((prev) => ({
@@ -93,50 +121,40 @@ export function usePlayer() {
   }, []);
 
   interface ProxyValidationResult {
-  proxyUrl: string | null;
-  rejectedHost: string | null;
-  message: string | null;
-}
+    proxyUrl: string | null;
+    rejectedHost: string | null;
+    message: string | null;
+  }
 
   const validateAndBuildProxyUrl = useCallback((streamUrl: string): ProxyValidationResult => {
     try {
-      // Detectar si ya es una URL de proxy (/api/proxy?url=... o https://.../api/proxy?url=...)
       let targetUrlString: string;
       const proxyParamMatch = streamUrl.match(/[?&]url=([^&]+)/);
 
       if (proxyParamMatch) {
-        // Es una URL de proxy: extraer y decodificar el parámetro url
         targetUrlString = decodeURIComponent(proxyParamMatch[1]);
       } else {
-        // URL directa: usar tal cual
         targetUrlString = streamUrl;
       }
 
       const targetUrl = new URL(targetUrlString);
 
-      // Solo permitir HTTPS para la URL de destino final
       if (targetUrl.protocol !== 'https:') {
         return { proxyUrl: null, rejectedHost: null, message: 'Protocolo no HTTPS en URL de destino' };
       }
 
       const allowedDomains = [
-        // YouTube / Google Video
         'googlevideo.com',
         'redirector.googlevideo.com',
         'manifest.googlevideo.com',
-        // YouTube thumbnails (not audio, but safe to allow)
         'i.ytimg.com',
         'yt3.ggpht.com',
-        // Ahmed API (legacy)
         'ytds.api.ahmeday',
         'api.ahmeday',
-        // Ahmed API (nuevo - streamMedia)
         'ytds.api.ahmedayyad.dev',
-        // Spotify
         'spotify.com',
         'spotifycdn.com',
         'scdn.co',
-        // Deezer
         'deezer.com',
         'cdn.deezer.com',
         'dzcdn.net',
@@ -151,7 +169,6 @@ export function usePlayer() {
         return { proxyUrl: null, rejectedHost: hostname, message: msg };
       }
 
-      // Construir URL de proxy una sola vez (usando la URL original directa, no la ya proxyfiada)
       const finalProxyUrl = `/api/proxy?url=${encodeURIComponent(targetUrlString)}`;
       return { proxyUrl: finalProxyUrl, rejectedHost: null, message: null };
     } catch {
@@ -163,7 +180,124 @@ export function usePlayer() {
     setState((prev) => ({ ...prev, error }));
   }, []);
 
-  const play = useCallback(async (trackId: string, streamUrl: string) => {
+  // Core internal function to play a specific track by index
+  const playTrackAtIndex = useCallback(async (index: number, streamUrl?: string) => {
+    const { queue } = state;
+    if (index < 0 || index >= queue.length) return false;
+
+    const track = queue[index];
+    const audio = audioRef.current;
+    if (!audio) return false;
+
+    isTransitioningRef.current = true;
+
+    // Resolve stream URL if not provided
+    let proxyUrl = streamUrl ?? '';
+    if (!proxyUrl) {
+      try {
+        const response = await fetch('/api/resolve-audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trackId: track.id }),
+        });
+
+        const data = await response.json();
+
+        if (!data.ok || !data.streamUrl) {
+          throw new Error(data.error || 'No se pudo obtener la URL de reproducción');
+        }
+        proxyUrl = data.streamUrl;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Error al resolver audio';
+        setState((prev) => ({ ...prev, loading: false, error: message }));
+        isTransitioningRef.current = false;
+        // Try next track on error
+        playNext();
+        return false;
+      }
+    }
+
+    const validation = validateAndBuildProxyUrl(proxyUrl);
+    if (!validation.proxyUrl) {
+      const msg = validation.message || 'URL de origen no permitida (dominio no en whitelist)';
+      setState((prev) => ({ ...prev, loading: false, error: msg }));
+      isTransitioningRef.current = false;
+      playNext();
+      return false;
+    }
+
+    const finalProxyUrl = validation.proxyUrl;
+
+    setState((prev) => ({ ...prev, loading: true, error: null, currentIndex: index }));
+
+    try {
+      const response = await fetch(finalProxyUrl, { method: 'HEAD' });
+      if (!response.ok) {
+        throw new Error(`Origen: ${response.status}`);
+      }
+    } catch (err) {
+      const msg = 'No se pudo iniciar la reproducción: falló la verificación del stream';
+      setState((prev) => ({ ...prev, loading: false, error: msg }));
+      isTransitioningRef.current = false;
+      playNext();
+      return false;
+    }
+
+    audio.src = finalProxyUrl;
+    audio.volume = state.volume;
+
+    try {
+      await audio.play();
+      recentlyPlayedRef.current.add(track.id);
+      // Keep recently played set reasonable size
+      if (recentlyPlayedRef.current.size > 50) {
+        const first = recentlyPlayedRef.current.values().next().value;
+        if (first) recentlyPlayedRef.current.delete(first);
+      }
+
+      setState((prev) => ({
+        ...prev,
+        playing: true,
+        currentTrackId: track.id,
+        currentSrc: finalProxyUrl,
+        loading: false,
+        progress: 0,
+        error: null,
+        currentIndex: index,
+      }));
+      isTransitioningRef.current = false;
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error al reproducir';
+      setState((prev) => ({
+        ...prev,
+        playing: false,
+        loading: false,
+        error: message,
+      }));
+      isTransitioningRef.current = false;
+      playNext();
+      return false;
+    }
+  }, [state.queue, state.volume, validateAndBuildProxyUrl]);
+
+  // Public play function - starts playback with optional queue
+  const play = useCallback(async (trackId: string, streamUrl: string, queue?: QueueTrack[], startIndex?: number) => {
+    if (queue && queue.length > 0) {
+      // Find the track in the provided queue
+      const idx = startIndex ?? queue.findIndex(t => t.id === trackId);
+      if (idx >= 0) {
+        setState((prev) => ({
+          ...prev,
+          queue,
+          currentIndex: idx,
+        }));
+        await playTrackAtIndex(idx, streamUrl);
+        return;
+      }
+    }
+
+    // Fallback: single track playback (no queue)
     const audio = audioRef.current;
     if (!audio) return;
 
@@ -177,15 +311,14 @@ export function usePlayer() {
         trackId,
         step: 'validateAndBuildProxyUrl',
         message: msg + rejectedHost,
-        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominio rechazado: ${validation.rejectedHost || 'N/A'}\nDominios permitidos: googlevideo.com, redirector.googlevideo.com, manifest.googlevideo.com, i.ytimg.com, yt3.ggpht.com, ytds.api.ahmeday, api.ahmeday, spotify.com, spotifycdn.com, scdn.co, deezer.com, cdn.deezer.com, dzcdn.net, preview.deezer.com`,
+        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominio rechazado: ${validation.rejectedHost || 'N/A'}`,
         level: 'error',
       });
       return;
     }
     const proxyUrl = validation.proxyUrl;
 
-    setState((prev) => ({ ...prev, loading: true, error: null }));
-    // Sin toast informativo para verificación de proxy
+    setState((prev) => ({ ...prev, loading: true, error: null, queue: [], currentIndex: -1 }));
 
     try {
       const response = await fetch(proxyUrl, { method: 'HEAD' });
@@ -200,7 +333,7 @@ export function usePlayer() {
         trackId,
         step: 'proxy HEAD request',
         message: msg,
-        details: `Paso: proxy HEAD request\nStatus/Error: ${err instanceof Error ? err.message : 'Error de red'}\naudio.error?.code: N/A (antes de audio.play())\naudio.readyState: ${audio.readyState}\nproxyUrl: ${proxyUrl}`,
+        details: `Paso: proxy HEAD request\nStatus/Error: ${err instanceof Error ? err.message : 'Error de red'}\naudio.readyState: ${audio.readyState}\nproxyUrl: ${proxyUrl}`,
         level: 'error',
       });
       return;
@@ -220,7 +353,6 @@ export function usePlayer() {
         progress: 0,
         error: null,
       }));
-      // Sin toast informativo para reproducción iniciada
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al reproducir';
       setState((prev) => ({
@@ -238,7 +370,7 @@ export function usePlayer() {
         level: 'error',
       });
     }
-  }, [state.volume, validateAndBuildProxyUrl, emitDiagnostic]);
+  }, [state.volume, validateAndBuildProxyUrl, emitDiagnostic, playTrackAtIndex]);
 
   const pause = useCallback(() => {
     audioRef.current?.pause();
@@ -251,7 +383,15 @@ export function usePlayer() {
       audio.pause();
       audio.currentTime = 0;
     }
-    setState((prev) => ({ ...prev, playing: false, progress: 0, currentTrackId: null, currentSrc: null }));
+    setState((prev) => ({
+      ...prev,
+      playing: false,
+      progress: 0,
+      currentTrackId: null,
+      currentSrc: null,
+      queue: [],
+      currentIndex: -1,
+    }));
   }, []);
 
   const seek = useCallback((time: number) => {
@@ -268,6 +408,141 @@ export function usePlayer() {
     setState((prev) => ({ ...prev, volume: clamped }));
   }, []);
 
+  const playNext = useCallback(() => {
+    const { queue, currentIndex, repeat, shuffle } = state;
+    if (queue.length === 0) return;
+
+    let nextIndex = currentIndex;
+
+    if (repeat === 'one') {
+      // Repeat current track
+      nextIndex = currentIndex;
+    } else if (shuffle) {
+      // Shuffle: pick random non-recently-played track
+      const available = queue
+        .map((_, i) => i)
+        .filter(i => i !== currentIndex && !recentlyPlayedRef.current.has(queue[i].id));
+      if (available.length > 0) {
+        nextIndex = available[Math.floor(Math.random() * available.length)];
+      } else {
+        // All tracks recently played, pick any except current
+        const others = queue.map((_, i) => i).filter(i => i !== currentIndex);
+        nextIndex = others.length > 0 ? others[Math.floor(Math.random() * others.length)] : currentIndex;
+      }
+    } else {
+      // Sequential
+      nextIndex = currentIndex + 1;
+      if (nextIndex >= queue.length) {
+        if (repeat === 'all') {
+          nextIndex = 0;
+        } else {
+          // End of queue - trigger autoplay fallback
+          triggerAutoplayFallback();
+          return;
+        }
+      }
+    }
+
+    playTrackAtIndex(nextIndex);
+  }, [state.queue, state.currentIndex, state.repeat, state.shuffle, playTrackAtIndex]);
+
+  const playPrev = useCallback(() => {
+    const { queue, currentIndex, progress } = state;
+    if (queue.length === 0) return;
+
+    // If more than 3 seconds into track, restart current
+    if (progress > 3) {
+      seek(0);
+      return;
+    }
+
+    let prevIndex = currentIndex - 1;
+    if (prevIndex < 0) {
+      prevIndex = queue.length - 1;
+    }
+    playTrackAtIndex(prevIndex);
+  }, [state.queue, state.currentIndex, state.progress, playTrackAtIndex, seek]);
+
+  const triggerAutoplayFallback = useCallback(async () => {
+    const { currentTrackId, queue } = state;
+    if (!currentTrackId) return;
+
+    // Find current track to get artistId
+    const currentTrack = queue.find(t => t.id === currentTrackId);
+    const artistId = currentTrack?.artistId;
+
+    if (!artistId) {
+      // No artist info, just stop
+      setState((prev) => ({ ...prev, playing: false, queue: [], currentIndex: -1 }));
+      return;
+    }
+
+    try {
+      // Fetch artist's top tracks from Deezer
+      const response = await fetch(`/api/deezer/artist/${artistId}/top?limit=20`);
+      const data = await response.json();
+
+      if (!data.ok || !data.tracks?.length) {
+        setState((prev) => ({ ...prev, playing: false, queue: [], currentIndex: -1 }));
+        return;
+      }
+
+      // Filter out recently played tracks
+      const newTracks = data.tracks.filter((t: QueueTrack) => !recentlyPlayedRef.current.has(t.id));
+      if (newTracks.length === 0) {
+        setState((prev) => ({ ...prev, playing: false, queue: [], currentIndex: -1 }));
+        return;
+      }
+
+      // Append to queue and play first new track
+      setState((prev) => ({
+        ...prev,
+        queue: [...prev.queue, ...newTracks],
+      }));
+
+      // Play first new track (index = old queue length)
+      const nextIndex = queue.length;
+      setTimeout(() => playTrackAtIndex(nextIndex), 100);
+    } catch {
+      setState((prev) => ({ ...prev, playing: false, queue: [], currentIndex: -1 }));
+    }
+  }, [state.currentTrackId, state.queue, playTrackAtIndex]);
+
+  const setQueue = useCallback((queue: QueueTrack[], startIndex = 0) => {
+    setState((prev) => ({
+      ...prev,
+      queue,
+      currentIndex: Math.max(0, Math.min(startIndex, queue.length - 1)),
+    }));
+  }, []);
+
+  const setShuffle = useCallback((shuffle: boolean) => {
+    setState((prev) => ({ ...prev, shuffle }));
+  }, []);
+
+  const setRepeat = useCallback((repeat: 'off' | 'all' | 'one') => {
+    setState((prev) => ({ ...prev, repeat }));
+  }, []);
+
+  const removeFromQueue = useCallback((index: number) => {
+    setState((prev) => {
+      const newQueue = prev.queue.filter((_, i) => i !== index);
+      let newIndex = prev.currentIndex;
+      if (index < prev.currentIndex) {
+        newIndex = Math.max(0, prev.currentIndex - 1);
+      } else if (index === prev.currentIndex && newQueue.length > 0) {
+        newIndex = Math.min(prev.currentIndex, newQueue.length - 1);
+      } else if (newQueue.length === 0) {
+        newIndex = -1;
+      }
+      return { ...prev, queue: newQueue, currentIndex: newIndex };
+    });
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    setState((prev) => ({ ...prev, queue: [], currentIndex: -1 }));
+  }, []);
+
   const download = useCallback(async (trackId: string, streamUrl: string, filename: string): Promise<boolean> => {
     const validation = validateAndBuildProxyUrl(streamUrl);
     if (!validation.proxyUrl) {
@@ -279,18 +554,16 @@ export function usePlayer() {
         trackId,
         step: 'validateAndBuildProxyUrl',
         message: msg + rejectedHost,
-        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominio rechazado: ${validation.rejectedHost || 'N/A'}\nDominios permitidos: googlevideo.com, redirector.googlevideo.com, manifest.googlevideo.com, i.ytimg.com, yt3.ggpht.com, ytds.api.ahmeday, api.ahmeday, spotify.com, spotifycdn.com, scdn.co, deezer.com, cdn.deezer.com, dzcdn.net, preview.deezer.com`,
+        details: `streamUrl original: ${streamUrl}\nproxyUrl generado: null (rechazado)\nDominio rechazado: ${validation.rejectedHost || 'N/A'}`,
         level: 'error',
       });
       return false;
     }
     const proxyUrl = validation.proxyUrl;
 
-    // Add download parameter to trigger Content-Disposition: attachment
     const downloadUrl = `${proxyUrl}&download=1`;
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
-    // Sin toast informativo para inicio de descarga
 
     try {
       const response = await fetch(downloadUrl);
@@ -309,7 +582,6 @@ export function usePlayer() {
       URL.revokeObjectURL(url);
 
       setState((prev) => ({ ...prev, loading: false }));
-      // Sin toast informativo para descarga completada
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error en descarga';
@@ -330,5 +602,22 @@ export function usePlayer() {
     }
   }, [validateAndBuildProxyUrl, emitDiagnostic]);
 
-  return { ...state, play, pause, stop, seek, setVolume, download, setError, setOnDiagnostic };
+  return {
+    ...state,
+    play,
+    pause,
+    stop,
+    seek,
+    setVolume,
+    download,
+    setError,
+    setOnDiagnostic,
+    playNext,
+    playPrev,
+    setQueue,
+    setShuffle,
+    setRepeat,
+    removeFromQueue,
+    clearQueue,
+  };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useState } from 'react';
 import type { Track } from '@/types/media';
 
 interface PlayerBarProps {
@@ -16,6 +16,12 @@ interface PlayerBarProps {
   onStop: () => void;
   onSeek: (time: number) => void;
   onVolumeChange: (volume: number) => void;
+  // Queue controls
+  onPrev?: () => void;
+  onNext?: () => void;
+  queue?: Array<{ id: string; title: string; artist: string }>;
+  currentIndex?: number;
+  hasQueue?: boolean;
 }
 
 const formatTime = (seconds: number): string => {
@@ -38,9 +44,15 @@ export function PlayerBar({
   onStop,
   onSeek,
   onVolumeChange,
+  onPrev,
+  onNext,
+  queue,
+  currentIndex,
+  hasQueue,
 }: PlayerBarProps) {
   const progressRef = useRef<HTMLInputElement>(null);
   const volumeRef = useRef<HTMLInputElement>(null);
+  const [showQueue, setShowQueue] = useState(false);
 
   const handleProgressChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const value = Number(e.target.value);
@@ -149,6 +161,16 @@ export function PlayerBar({
                       {formatTime(currentTrack.duration)}
                     </span>
                   )}
+                  {hasQueue && queue && queue.length > 1 && (
+                    <button
+                      onClick={() => setShowQueue(!showQueue)}
+                      className="px-2 py-0.5 text-xs font-medium rounded-full bg-muted text-muted-foreground hover:bg-accent transition-colors"
+                      aria-label={showQueue ? 'Ocultar cola' : 'Ver cola'}
+                      aria-expanded={showQueue}
+                    >
+                      {currentIndex !== undefined ? `${currentIndex + 1}/${queue.length}` : `♪ ${queue.length}`}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -164,17 +186,19 @@ export function PlayerBar({
           )}
 
           <div className="flex flex-col items-center gap-2 min-w-0">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={onStop}
-                className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label="Detener"
-                disabled={!currentTrack || (!playing && progress === 0)}
-              >
-                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M6 6h12v12H6z" />
-                </svg>
-              </button>
+            <div className="flex items-center gap-2">
+              {onPrev && (
+                <button
+                  onClick={onPrev}
+                  className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label="Anterior"
+                  disabled={!hasQueue || !onPrev}
+                >
+                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" />
+                  </svg>
+                </button>
+              )}
 
               <button
                 onClick={playing ? onPause : onPlay}
@@ -201,6 +225,19 @@ export function PlayerBar({
                   </svg>
                 )}
               </button>
+
+              {onNext && (
+                <button
+                  onClick={onNext}
+                  className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label="Siguiente"
+                  disabled={!hasQueue || !onNext}
+                >
+                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z" />
+                  </svg>
+                </button>
+              )}
             </div>
 
             <div className="w-full max-w-md flex items-center gap-3">
@@ -265,6 +302,41 @@ export function PlayerBar({
                 aria-valuenow={volume}
               />
             </div>
+
+            {showQueue && queue && queue.length > 1 && (
+              <div className="fixed bottom-20 right-4 w-80 max-h-60 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-40 animate-slide-in">
+                <div className="p-3 border-b border-border flex items-center justify-between">
+                  <h4 className="font-medium text-sm">Próximas pistas</h4>
+                  <button
+                    onClick={() => setShowQueue(false)}
+                    className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                    aria-label="Cerrar cola"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+                <div className="max-h-48 overflow-y-auto">
+                  {queue.map((track, idx) => (
+                    <div
+                      key={track.id}
+                      className={`px-3 py-2 flex items-center gap-3 text-sm transition-colors ${
+                        idx === currentIndex ? 'bg-primary/10 text-primary' : 'hover:bg-accent/50'
+                      }`}
+                    >
+                      <span className="w-6 text-center text-xs text-muted-foreground">
+                        {idx + 1}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="truncate font-medium">{track.title}</p>
+                        <p className="truncate text-xs text-muted-foreground">{track.artist}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

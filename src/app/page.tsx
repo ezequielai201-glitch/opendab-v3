@@ -70,6 +70,10 @@ export default function Home() {
     download: downloadTrack,
     setError: setPlayerError,
     setOnDiagnostic,
+    playNext,
+    playPrev,
+    queue,
+    currentIndex,
   } = usePlayer();
 
   const { addToast } = useDiagnostic();
@@ -159,7 +163,7 @@ export default function Home() {
     // Error will be cleared on next search or manually
   }, []);
 
-  const handlePlay = useCallback(async (track: Track) => {
+  const handlePlay = useCallback(async (track: Track, queue?: Track[], startIndex?: number) => {
     if (currentTrackId === track.id) {
       if (playing) {
         pause();
@@ -203,7 +207,7 @@ export default function Home() {
         return;
       }
 
-      await play(track.id, data.streamUrl);
+      await play(track.id, data.streamUrl, queue, startIndex);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al reproducir';
       addToast({
@@ -491,6 +495,11 @@ export default function Home() {
         onStop={handleStop}
         onSeek={seek}
         onVolumeChange={setVolume}
+        onPrev={playPrev}
+        onNext={playNext}
+        queue={queue}
+        currentIndex={currentIndex}
+        hasQueue={queue.length > 0}
       />
     </div>
   );

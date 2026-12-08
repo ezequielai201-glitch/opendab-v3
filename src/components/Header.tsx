@@ -18,7 +18,6 @@ export function Header() {
           </svg>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-foreground">OpenDAB</h1>
-            <p className="text-xs text-muted-foreground">v3 — Multi-source music search &amp; player</p>
           </div>
         </Link>
         <nav className="flex items-center gap-2" aria-label="Navegación principal">

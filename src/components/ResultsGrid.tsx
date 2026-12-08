@@ -11,7 +11,7 @@ interface ResultsGridProps {
   currentTrackId: string | null;
   playing: boolean;
   playerLoading: boolean;
-  onPlay: (track: Track) => void;
+  onPlay: (track: Track, queue: Track[], startIndex: number) => void;
   onDownload: (track: Track) => void;
   downloadStates?: Map<string, { loading: boolean; error?: string }>;
   onArtistClick?: (artist: string, artistId?: number) => void | Promise<void>;
@@ -100,7 +100,7 @@ export function ResultsGrid({
         role="list"
         aria-label={`Resultados de búsqueda (${displayTracks.length} tracks)`}
       >
-        {displayTracks.map((track) => {
+        {displayTracks.map((track, idx) => {
           const isPlayingTrack = currentTrackId === track.id && playing;
           const isLoadingTrack = currentTrackId === track.id && playerLoading;
           const downloadState = downloadStates.get(track.id);
@@ -111,7 +111,7 @@ export function ResultsGrid({
               track={track}
               isPlaying={isPlayingTrack}
               isLoading={isLoadingTrack}
-              onPlay={onPlay}
+              onPlay={(t) => onPlay(t, displayTracks, idx)}
               onDownload={onDownload}
               downloadLoading={downloadState?.loading ?? false}
               downloadError={downloadState?.error}
