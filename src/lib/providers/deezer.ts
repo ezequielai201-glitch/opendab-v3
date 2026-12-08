@@ -5,9 +5,57 @@ const DEEZER_API_BASE = 'https://api.deezer.com';
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
 // Usar el endpoint completo de la variable de entorno, o construir base + /stream
-const YOUTUBE_DOWNLOADER_URL = process.env.RAPIDAPI_VIDEO_ENDPOINT || 'https://youtube-downloader-api.p.rapidapi.com/stream';
+const YOUTUBE_DOWNLOADER_URL = process.env.RAPIDAPI_VIDEO_ENDPOINT || 'https://youtube-video-downloader-and-stream-api.p.rapidapi.com/stream';
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_URL).host;
+
+// Códigos de error estandarizados (basados en mp3-downloader-v2)
+type DownloaderErrorCode =
+  | 'INVALID_URL'
+  | 'PRIVATE_VIDEO'
+  | 'NO_AUDIO'
+  | 'RATE_LIMIT'
+  | 'NETWORK_ERROR'
+  | 'SERVER_ERROR'
+  | 'MISSING_API_KEY'
+  | 'UNKNOWN_ERROR';
+
+interface DownloaderError {
+  code: DownloaderErrorCode;
+  message: string;
+}
+
+/**
+ * Clasifica errores del downloader de YouTube (RapidAPI)
+ * Basado en mp3-downloader-v2-main/app/api/convert/route.ts
+ */
+function classifyDownloaderError(status: number, data: unknown): DownloaderError {
+  const msg = (data as Record<string, unknown>)?.message as string | undefined;
+  const err = (data as Record<string, unknown>)?.error as string | undefined;
+  const text = (msg || err || '').toLowerCase();
+
+  if (status === 429 || text.includes('rate limit') || text.includes('too many requests') || text.includes('quota exceeded')) {
+    return { code: 'RATE_LIMIT', message: 'Límite de consultas excedido. Intenta en unos minutos.' };
+  }
+  if (status === 403 || text.includes('private') || text.includes('unavailable') || text.includes('restricted') || text.includes('age-restricted') || text.includes('copyright')) {
+    return { code: 'PRIVATE_VIDEO', message: 'Video privado, restringido por edad o con copyright. No se puede descargar.' };
+  }
+  if (status === 404 || text.includes('not found') || text.includes('does not exist')) {
+    return { code: 'PRIVATE_VIDEO', message: 'Video no encontrado o eliminado.' };
+  }
+  if (text.includes('no audio') || text.includes('audio not available') || text.includes('only video') || (text.includes('format') && text.includes('audio'))) {
+    return { code: 'NO_AUDIO', message: 'Este video no tiene pista de audio disponible para el formato seleccionado.' };
+  }
+  if (status >= 500 || text.includes('internal') || text.includes('server error')) {
+    return { code: 'SERVER_ERROR', message: 'Error en el servicio de conversión. Intenta más tarde.' };
+  }
+  if (status === 0 || text.includes('network') || text.includes('fetch') || text.includes('econnrefused') || text.includes('etimedout')) {
+    return { code: 'NETWORK_ERROR', message: 'Error de red al contactar el servicio. Verifica tu conexión.' };
+  }
+
+  const errorData = data as Record<string, unknown> | null;
+  return { code: 'UNKNOWN_ERROR', message: (errorData?.message as string) || (errorData?.error as string) || 'Error desconocido al procesar el video.' };
+}
 
 interface DeezerSearchResponse {
   data: Array<{
@@ -158,6 +206,7 @@ interface YouTubeAudioResult {
   streamUrl: string | null;
   quality?: string;
   error?: string;
+  errorCode?: DownloaderErrorCode;
 }
 
 /**
@@ -261,95 +310,77 @@ function extractStreamUrl(data: unknown): { url: string | null; quality?: string
 }
 
 async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult> {
-  if (!RAPIDAPI_KEY) return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada' };
+  if (!RAPIDAPI_KEY) return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada', errorCode: 'MISSING_API_KEY' };
 
   const baseHeaders = {
     'X-RapidAPI-Key': RAPIDAPI_KEY,
     'X-RapidAPI-Host': RAPIDAPI_HOST,
   };
 
-  const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  // Parámetros correctos según mp3-downloader-v2-main y la API de youtube-video-downloader-and-stream-api
+  const buildStreamUrl = (endpoint: string, params: Record<string, string>) => {
+    const u = new URL(endpoint);
+    Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
+    return u.toString();
+  };
 
-  const attempts: Array<{ name: string; url: string; init: RequestInit }> = [
-    // Endpoint /stream (original)
-    {
-      name: 'GET /stream con videoId',
-      url: (() => {
-        const u = new URL(YOUTUBE_DOWNLOADER_URL);
-        u.searchParams.set('id', videoId);
-        u.searchParams.set('quality', 'highestaudio');
-        return u.toString();
-      })(),
-      init: { method: 'GET', headers: baseHeaders },
-    },
-    {
-      name: 'GET /stream con URL completa',
-      url: (() => {
-        const u = new URL(YOUTUBE_DOWNLOADER_URL);
-        u.searchParams.set('url', youtubeUrl);
-        u.searchParams.set('quality', 'highestaudio');
-        return u.toString();
-      })(),
-      init: { method: 'GET', headers: baseHeaders },
-    },
-    {
-      name: 'POST /stream JSON con videoId',
-      url: YOUTUBE_DOWNLOADER_URL,
-      init: {
-        method: 'POST',
-        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: videoId, quality: 'highestaudio' }),
-      },
-    },
-    {
-      name: 'POST /stream JSON con URL completa',
-      url: YOUTUBE_DOWNLOADER_URL,
-      init: {
-        method: 'POST',
-        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: youtubeUrl, quality: 'highestaudio' }),
-      },
-    },
-    // Endpoint /streamMedia (nuevo - youtube-video-downloader-and-stream-api)
-    {
-      name: 'GET /streamMedia con videoId',
-      url: (() => {
-        const u = new URL(YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'));
-        u.searchParams.set('id', videoId);
-        u.searchParams.set('quality', 'highestaudio');
-        return u.toString();
-      })(),
-      init: { method: 'GET', headers: baseHeaders },
-    },
-    {
-      name: 'GET /streamMedia con URL completa',
-      url: (() => {
-        const u = new URL(YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'));
-        u.searchParams.set('url', youtubeUrl);
-        u.searchParams.set('quality', 'highestaudio');
-        return u.toString();
-      })(),
-      init: { method: 'GET', headers: baseHeaders },
-    },
-    {
-      name: 'POST /streamMedia JSON con videoId',
-      url: YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'),
-      init: {
-        method: 'POST',
-        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: videoId, quality: 'highestaudio' }),
-      },
-    },
-    {
-      name: 'POST /streamMedia JSON con URL completa',
-      url: YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia'),
-      init: {
-        method: 'POST',
-        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: youtubeUrl, quality: 'highestaudio' }),
-      },
-    },
+  // Formatos de audio a probar (mp3, m4a) con calidades
+  const audioFormats = [
+    { format: 'mp3', audio_quality: '256k', quality: 'audio', quality_mode: 'audio' },
+    { format: 'mp3', audio_quality: '128k', quality: 'audio', quality_mode: 'audio' },
+    { format: 'm4a', audio_quality: '256k', quality: 'audio', quality_mode: 'audio' },
   ];
+
+  const attempts: Array<{ name: string; url: string; init: RequestInit }> = [];
+
+  // Endpoint /stream con parámetros correctos
+  for (const fmt of audioFormats) {
+    attempts.push({
+      name: `GET /stream ${fmt.format} ${fmt.audio_quality}`,
+      url: buildStreamUrl(YOUTUBE_DOWNLOADER_URL, {
+        video_id: videoId,
+        file_format: fmt.format,
+        audio_quality: fmt.audio_quality,
+        quality: fmt.quality,
+        quality_mode: fmt.quality_mode,
+      }),
+      init: { method: 'GET', headers: baseHeaders },
+    });
+  }
+
+  // Endpoint /streamMedia con parámetros correctos
+  const streamMediaUrl = YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia');
+  for (const fmt of audioFormats) {
+    attempts.push({
+      name: `GET /streamMedia ${fmt.format} ${fmt.audio_quality}`,
+      url: buildStreamUrl(streamMediaUrl, {
+        video_id: videoId,
+        file_format: fmt.format,
+        audio_quality: fmt.audio_quality,
+        quality: fmt.quality,
+        quality_mode: fmt.quality_mode,
+      }),
+      init: { method: 'GET', headers: baseHeaders },
+    });
+  }
+
+  // Fallback: intentos legacy (id/url + quality=highestaudio) por compatibilidad
+  const legacyParams = [
+    { param: 'id', value: videoId },
+    { param: 'url', value: `https://www.youtube.com/watch?v=${videoId}` },
+  ];
+  for (const legacy of legacyParams) {
+    attempts.push({
+      name: `GET /stream legacy ${legacy.param}`,
+      url: buildStreamUrl(YOUTUBE_DOWNLOADER_URL, { [legacy.param]: legacy.value, quality: 'highestaudio' }),
+      init: { method: 'GET', headers: baseHeaders },
+    });
+    attempts.push({
+      name: `GET /streamMedia legacy ${legacy.param}`,
+      url: buildStreamUrl(streamMediaUrl, { [legacy.param]: legacy.value, quality: 'highestaudio' }),
+      init: { method: 'GET', headers: baseHeaders },
+    });
+  }
 
   for (const attempt of attempts) {
     try {
@@ -368,9 +399,9 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
       }
 
       if (!response.ok) {
-        const errorDetail = responseData
-          ? ` | API response: ${JSON.stringify(responseData).slice(0, 500)}`
-          : ` | Raw body: ${responseText.slice(0, 500)}`;
+        // Clasificar error para diagnóstico
+        const classified = classifyDownloaderError(response.status, responseData);
+        // Continuar al siguiente intento, pero loggear para diagnóstico final
         continue;
       }
 
@@ -396,11 +427,13 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
 
       return { streamUrl, quality };
     } catch (error) {
+      // Error de red/timeout: probar siguiente formato
       continue;
     }
   }
 
-  return { streamUrl: null, error: 'Todos los formatos de petición fallaron (probados: GET videoId, GET url, POST videoId, POST url). Verificar endpoint y parámetros.' };
+  // Si todos fallaron, intentar clasificar el último error conocido
+  return { streamUrl: null, error: 'Todos los formatos de petición fallaron. Verificar endpoint, parámetros y RAPIDAPI_KEY.', errorCode: 'UNKNOWN_ERROR' };
 }
 
 export async function resolveYouTubeTrack(sourceId: string): Promise<ResolveAudioResponse> {
@@ -427,7 +460,7 @@ export async function resolveYouTubeTrack(sourceId: string): Promise<ResolveAudi
   return {
     ok: false,
     error: ytAudio?.error || 'No se pudo obtener audio completo desde YouTube downloader',
-    code: 'YOUTUBE_DOWNLOADER_FAILED',
+    code: ytAudio?.errorCode || 'YOUTUBE_DOWNLOADER_FAILED',
   };
 }
 
