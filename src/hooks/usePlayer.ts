@@ -97,6 +97,10 @@ export function usePlayer() {
     }
   }, []);
 
+  const setError = useCallback((error: string | null) => {
+    setState((prev) => ({ ...prev, error }));
+  }, []);
+
   const play = useCallback(async (trackId: string, streamUrl: string) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -134,11 +138,12 @@ export function usePlayer() {
         error: null,
       }));
     } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error al reproducir';
       setState((prev) => ({
         ...prev,
         playing: false,
         loading: false,
-        error: error instanceof Error ? error.message : 'Error al reproducir',
+        error: message,
       }));
     }
   }, [state.volume, validateAndBuildProxyUrl]);
@@ -178,10 +183,13 @@ export function usePlayer() {
       return false;
     }
 
+    // Add download parameter to trigger Content-Disposition: attachment
+    const downloadUrl = `${proxyUrl}&download=1`;
+
     setState((prev) => ({ ...prev, loading: true, error: null }));
 
     try {
-      const response = await fetch(proxyUrl);
+      const response = await fetch(downloadUrl);
       if (!response.ok) {
         throw new Error(`Descarga falló: ${response.status}`);
       }
@@ -208,5 +216,5 @@ export function usePlayer() {
     }
   }, [validateAndBuildProxyUrl]);
 
-  return { ...state, play, pause, stop, seek, setVolume, download };
+  return { ...state, play, pause, stop, seek, setVolume, download, setError };
 }

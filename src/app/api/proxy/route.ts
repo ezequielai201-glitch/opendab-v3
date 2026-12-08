@@ -50,8 +50,19 @@ async function resolveHostname(hostname: string): Promise<string[]> {
   }
 }
 
+function getFilenameFromUrl(url: string): string {
+  try {
+    const pathname = new URL(url).pathname;
+    const filename = pathname.split('/').pop() || 'audio.mp3';
+    return filename.includes('.') ? filename : `${filename}.mp3`;
+  } catch {
+    return 'audio.mp3';
+  }
+}
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const urlParam = request.nextUrl.searchParams.get('url');
+  const download = request.nextUrl.searchParams.get('download') === '1';
 
   if (!urlParam) {
     return NextResponse.json({ ok: false, error: 'Parámetro "url" requerido', code: 'MISSING_URL' }, { status: 400 });
@@ -119,6 +130,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     proxyHeaders.set('Content-Type', response.headers.get('Content-Type') || 'application/octet-stream');
     proxyHeaders.set('Accept-Ranges', 'bytes');
     proxyHeaders.set('Cache-Control', 'public, max-age=3600');
+
+    if (download) {
+      const filename = getFilenameFromUrl(targetUrl.toString());
+      proxyHeaders.set('Content-Disposition', `attachment; filename="${filename}"`);
+    }
 
     const contentLength = response.headers.get('Content-Length');
     if (contentLength) proxyHeaders.set('Content-Length', contentLength);

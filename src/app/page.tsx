@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { useSearch } from '@/hooks/useSearch';
 import { usePlayer } from '@/hooks/usePlayer';
 import type { Track, SearchSource, ResolveAudioResponse } from '@/types/media';
@@ -41,17 +41,10 @@ export default function Home() {
     seek,
     setVolume,
     download: downloadTrack,
+    setError: setPlayerError,
   } = usePlayer();
 
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
-  const currentTrackRef = useRef<Track | null>(null);
-
-  useEffect(() => {
-    if (currentTrackId) {
-      const track = tracks.find(t => t.id === currentTrackId);
-      if (track) currentTrackRef.current = track;
-    }
-  }, [currentTrackId, tracks]);
 
   const handleQueryChange = useCallback((value: string) => {
     setQuery(value);
@@ -108,14 +101,17 @@ export default function Home() {
       const data: ResolveAudioResponse = await response.json();
 
       if (!data.ok || !data.streamUrl) {
-        throw new Error(data.error || 'No se pudo obtener la URL de reproducción');
+        const errorMsg = data.error || 'No se pudo obtener la URL de reproducción';
+        setPlayerError(errorMsg);
+        return;
       }
 
       await play(track.id, data.streamUrl);
     } catch (error) {
-      console.error('Error al reproducir:', error);
+      const message = error instanceof Error ? error.message : 'Error al reproducir';
+      setPlayerError(message);
     }
-  }, [currentTrackId, currentSrc, playing, pause, play]);
+  }, [currentTrackId, currentSrc, playing, pause, play, setPlayerError]);
 
   const handleDownload = useCallback(async (track: Track) => {
     const trackId = track.id;
@@ -135,7 +131,14 @@ export default function Home() {
       const data: ResolveAudioResponse = await response.json();
 
       if (!data.ok || !data.streamUrl) {
-        throw new Error(data.error || 'No se pudo obtener la URL para descargar');
+        const errorMsg = data.error || 'No se pudo obtener la URL para descargar';
+        setDownloadStates(prev => {
+          const next = new Map(prev);
+          next.set(trackId, { loading: false, error: errorMsg });
+          return next;
+        });
+        setPlayerError(errorMsg);
+        return;
       }
 
       const filename = `${track.artist} - ${track.title}.mp3`.replace(/[/\\?%*:|"<>]/g, '_');
@@ -163,11 +166,13 @@ export default function Home() {
         });
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error en descarga';
       setDownloadStates(prev => {
         const next = new Map(prev);
-        next.set(trackId, { loading: false, error: error instanceof Error ? error.message : 'Error en descarga' });
+        next.set(trackId, { loading: false, error: message });
         return next;
       });
+      setPlayerError(message);
       setTimeout(() => {
         setDownloadStates(prev => {
           const next = new Map(prev);
@@ -176,16 +181,15 @@ export default function Home() {
         });
       }, 5000);
     }
-  }, [downloadTrack]);
+  }, [downloadTrack, setPlayerError]);
 
   const handleStop = useCallback(() => {
     stop();
-    currentTrackRef.current = null;
   }, [stop]);
 
   const currentTrack = useMemo(() => {
     if (!currentTrackId) return null;
-    return tracks.find(t => t.id === currentTrackId) || currentTrackRef.current;
+    return tracks.find(t => t.id === currentTrackId) || null;
   }, [currentTrackId, tracks]);
 
   return (

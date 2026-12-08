@@ -49,11 +49,11 @@ export function TrackCard({
 
   return (
     <article
-      className="group bg-card border border-card-border rounded-2xl overflow-hidden transition-all duration-300 hover:shadow-xl hover:border-primary/30 hover:-translate-y-1"
+      className="group bg-card border border-card-border rounded-2xl transition-all duration-300 hover:shadow-xl hover:border-primary/30 hover:-translate-y-1"
       onMouseEnter={() => setShowOverlay(true)}
       onMouseLeave={() => setShowOverlay(false)}
     >
-      <div className="relative aspect-square bg-muted overflow-hidden">
+      <div className="relative aspect-square bg-muted overflow-hidden rounded-t-2xl">
         {!imageError && track.artworkUrl ? (
           <img
             src={track.artworkUrl}
@@ -118,15 +118,6 @@ export function TrackCard({
           </button>
         </div>
 
-        <div className="absolute top-3 right-3 flex gap-1.5">
-          <span
-            className={`px-2 py-1 text-xs font-medium rounded-full border ${sourceColor}`}
-            aria-label={`Fuente: ${sourceLabel}`}
-          >
-            {sourceLabel}
-          </span>
-        </div>
-
         {track.duration && (
           <div className="absolute bottom-3 right-3 px-2 py-1 text-xs font-medium text-white bg-black/70 rounded">
             {formatDuration(track.duration)}
@@ -135,6 +126,14 @@ export function TrackCard({
       </div>
 
       <div className="p-4 space-y-2">
+        <div className="flex items-center justify-between">
+          <span
+            className={`px-2 py-1 text-xs font-medium rounded-full border ${sourceColor}`}
+            aria-label={`Fuente: ${sourceLabel}`}
+          >
+            {sourceLabel}
+          </span>
+        </div>
         <h3 className="font-semibold text-foreground truncate" title={track.title}>
           {track.title}
         </h3>
