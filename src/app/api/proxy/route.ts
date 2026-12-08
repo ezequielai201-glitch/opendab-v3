@@ -13,6 +13,8 @@ const ALLOWED_DOMAINS = [
   'cdn.deezer.com',
   'dzcdn.net',
   'preview.deezer.com',
+  'manifest.googlevideo.com',
+  'redirector.googlevideo.com',
 ];
 
 const PRIVATE_IP_RANGES = [

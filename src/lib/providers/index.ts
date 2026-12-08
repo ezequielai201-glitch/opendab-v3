@@ -1,5 +1,5 @@
 import { searchYouTube } from './youtube';
-import { searchDeezer, resolveDeezerTrack } from './deezer';
+import { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid } from './deezer';
 import { searchSpotify, resolveSpotifyTrack } from './spotify';
 import type { Source, Track, SearchResponse, ResolveAudioResponse } from '../../types/media';
 
@@ -39,7 +39,7 @@ export async function searchAll(query: string, limit = 20): Promise<SearchRespon
 export async function resolveAudio(source: Source, sourceId: string): Promise<ResolveAudioResponse> {
   switch (source) {
     case 'deezer':
-      return resolveDeezerTrack(sourceId);
+      return resolveDeezerTrackHybrid(sourceId);
     case 'spotify':
       return resolveSpotifyTrack(sourceId);
     case 'youtube':
@@ -50,5 +50,5 @@ export async function resolveAudio(source: Source, sourceId: string): Promise<Re
 }
 
 export { searchYouTube } from './youtube';
-export { searchDeezer, resolveDeezerTrack } from './deezer';
+export { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid } from './deezer';
 export { searchSpotify, resolveSpotifyTrack } from './spotify';

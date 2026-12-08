@@ -1,7 +1,12 @@
 import { fetchWithRetry } from '../cache-fetch';
-import type { Source, Track, SearchResponse, ResolveAudioResponse } from '../../types/media';
+import type { Track, SearchResponse, ResolveAudioResponse } from '../../types/media';
 
 const DEEZER_API_BASE = 'https://api.deezer.com';
+const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
+const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
+const YOUTUBE_DOWNLOADER_BASE = process.env.RAPIDAPI_VIDEO_ENDPOINT?.replace('/stream', '') || 'https://youtube-downloader-api.p.rapidapi.com';
+const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
+const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_BASE).host;
 
 interface DeezerSearchResponse {
   data: Array<{
@@ -27,6 +32,34 @@ interface DeezerTrackResponse {
   error?: { message: string; code: number };
 }
 
+interface YouTubeSearchResponse {
+  items: Array<{
+    id: { videoId: string };
+    snippet: {
+      title: string;
+      channelTitle: string;
+      thumbnails: { default: { url: string }; medium: { url: string }; high: { url: string } };
+    };
+    contentDetails: { duration: string };
+  }>;
+  pageInfo: { totalResults: number };
+  error?: { code: number; message: string; errors: Array<{ reason: string }> };
+}
+
+interface YouTubeVideoResponse {
+  items: Array<{
+    id: string;
+    contentDetails: { duration: string };
+    snippet: { title: string; channelTitle: string; thumbnails: { default: { url: string }; medium: { url: string }; high: { url: string } } };
+  }>;
+}
+
+interface YouTubeDownloaderResponse {
+  download_url?: string;
+  error?: string;
+  quality?: string;
+}
+
 function mapToTrack(item: DeezerSearchResponse['data'][0]): Track {
   return {
     id: `deezer:${item.id}`,
@@ -38,6 +71,103 @@ function mapToTrack(item: DeezerSearchResponse['data'][0]): Track {
     source: 'deezer',
     sourceId: String(item.id),
   };
+}
+
+function parseDuration(isoDuration: string): number {
+  const match = isoDuration.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!match) return 0;
+  const hours = parseInt(match[1] || '0', 10);
+  const minutes = parseInt(match[2] || '0', 10);
+  const seconds = parseInt(match[3] || '0', 10);
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+function isValidDuration(seconds: number): boolean {
+  return seconds >= 30 && seconds <= 7200;
+}
+
+async function searchYouTubeForTrack(title: string, artist: string, duration: number): Promise<{ videoId: string; title: string; duration: number } | null> {
+  if (!YOUTUBE_API_KEY) return null;
+
+  try {
+    const query = `${title} ${artist} official audio`;
+    const searchUrl = new URL(`${YOUTUBE_API_BASE}/search`);
+    searchUrl.searchParams.set('part', 'snippet');
+    searchUrl.searchParams.set('q', query);
+    searchUrl.searchParams.set('type', 'video');
+    searchUrl.searchParams.set('videoCategoryId', '10');
+    searchUrl.searchParams.set('maxResults', '5');
+    searchUrl.searchParams.set('key', YOUTUBE_API_KEY);
+
+    const searchResponse = await fetchWithRetry<YouTubeSearchResponse>(searchUrl.toString(), {
+      ttlMs: 300_000,
+      timeoutMs: 8000,
+    });
+
+    if (searchResponse.error || !searchResponse.items?.length) return null;
+
+    const videoIds = searchResponse.items.map((item) => item.id.videoId).join(',');
+    const detailsUrl = new URL(`${YOUTUBE_API_BASE}/videos`);
+    detailsUrl.searchParams.set('part', 'contentDetails,snippet');
+    detailsUrl.searchParams.set('id', videoIds);
+    detailsUrl.searchParams.set('key', YOUTUBE_API_KEY);
+
+    const detailsResponse = await fetchWithRetry<YouTubeVideoResponse>(detailsUrl.toString(), {
+      ttlMs: 300_000,
+      timeoutMs: 8000,
+    });
+
+    for (const item of detailsResponse.items) {
+      const ytDuration = parseDuration(item.contentDetails.duration);
+      if (!isValidDuration(ytDuration)) continue;
+
+      const durationDiff = Math.abs(ytDuration - duration);
+      if (durationDiff <= 30) {
+        return {
+          videoId: item.id,
+          title: item.snippet.title,
+          duration: ytDuration,
+        };
+      }
+    }
+
+    const firstValid = detailsResponse.items.find(item => isValidDuration(parseDuration(item.contentDetails.duration)));
+    if (firstValid) {
+      return {
+        videoId: firstValid.id,
+        title: firstValid.snippet.title,
+        duration: parseDuration(firstValid.contentDetails.duration),
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveYouTubeAudio(videoId: string): Promise<{ streamUrl: string; quality?: string } | null> {
+  if (!RAPIDAPI_KEY) return null;
+
+  try {
+    const downloaderUrl = new URL(`${YOUTUBE_DOWNLOADER_BASE}/download`);
+    downloaderUrl.searchParams.set('id', videoId);
+    downloaderUrl.searchParams.set('quality', 'highestaudio');
+
+    const response = await fetchWithRetry<YouTubeDownloaderResponse>(downloaderUrl.toString(), {
+      ttlMs: 300_000,
+      timeoutMs: 20000,
+      headers: {
+        'X-RapidAPI-Key': RAPIDAPI_KEY,
+        'X-RapidAPI-Host': RAPIDAPI_HOST,
+      },
+    });
+
+    if (response.error || !response.download_url) return null;
+    return { streamUrl: response.download_url, quality: response.quality };
+  } catch {
+    return null;
+  }
 }
 
 export async function searchDeezer(query: string, limit = 20): Promise<SearchResponse> {
@@ -89,7 +219,73 @@ export async function resolveDeezerTrack(sourceId: string): Promise<ResolveAudio
       return { ok: false, error: 'Preview no disponible', code: 'NO_PREVIEW' };
     }
 
-    return { ok: true, streamUrl: response.preview };
+    return {
+      ok: true,
+      streamUrl: response.preview,
+      audioSource: 'preview',
+      resolvedFrom: 'deezer',
+      originalSource: 'deezer',
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Error desconocido', code: 'RESOLVE_ERROR' };
+  }
+}
+
+export async function resolveDeezerTrackHybrid(sourceId: string): Promise<ResolveAudioResponse> {
+  const warnings: string[] = [];
+
+  try {
+    const trackUrl = new URL(`${DEEZER_API_BASE}/track/${sourceId}`);
+    trackUrl.searchParams.set('output', 'json');
+
+    const trackResponse = await fetchWithRetry<DeezerTrackResponse>(trackUrl.toString(), {
+      ttlMs: 300_000,
+      timeoutMs: 5000,
+    });
+
+    if (trackResponse.error) {
+      return { ok: false, error: trackResponse.error.message, code: 'TRACK_NOT_FOUND' };
+    }
+
+    const { title, artist, duration, preview } = trackResponse;
+
+    if (!preview) {
+      return { ok: false, error: 'Preview no disponible', code: 'NO_PREVIEW' };
+    }
+
+    if (YOUTUBE_API_KEY && RAPIDAPI_KEY) {
+      const ytMatch = await searchYouTubeForTrack(title, artist.name, duration);
+      if (ytMatch) {
+        const ytAudio = await resolveYouTubeAudio(ytMatch.videoId);
+        if (ytAudio?.streamUrl) {
+          return {
+            ok: true,
+            streamUrl: ytAudio.streamUrl,
+            audioSource: 'full',
+            resolvedFrom: 'youtube-downloader',
+            originalSource: 'deezer',
+            warning: undefined,
+          };
+        }
+        warnings.push('YouTube video encontrado pero no se pudo obtener audio completo');
+      } else {
+        warnings.push('No se encontró video de YouTube coincidente');
+      }
+    } else {
+      if (!YOUTUBE_API_KEY) warnings.push('YOUTUBE_API_KEY no configurada');
+      if (!RAPIDAPI_KEY) warnings.push('RAPIDAPI_KEY no configurada (necesaria para YouTube downloader)');
+    }
+
+    return {
+      ok: true,
+      streamUrl: preview,
+      audioSource: 'preview',
+      resolvedFrom: 'deezer',
+      originalSource: 'deezer',
+      warning: warnings.length > 0
+        ? `Reproduciendo preview de 30s (Deezer). Motivo: ${warnings.join('; ')}`
+        : 'Reproduciendo preview de 30s (Deezer). Audio completo no disponible.',
+    };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Error desconocido', code: 'RESOLVE_ERROR' };
   }
