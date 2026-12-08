@@ -4,9 +4,10 @@ import type { Track, SearchResponse, ResolveAudioResponse } from '../../types/me
 const DEEZER_API_BASE = 'https://api.deezer.com';
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
-const YOUTUBE_DOWNLOADER_BASE = process.env.RAPIDAPI_VIDEO_ENDPOINT?.replace('/stream', '') || 'https://youtube-downloader-api.p.rapidapi.com';
+// Usar el endpoint completo de la variable de entorno, o construir base + /stream
+const YOUTUBE_DOWNLOADER_URL = process.env.RAPIDAPI_VIDEO_ENDPOINT || 'https://youtube-downloader-api.p.rapidapi.com/stream';
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
-const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_BASE).host;
+const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_URL).host;
 
 interface DeezerSearchResponse {
   data: Array<{
@@ -55,9 +56,16 @@ interface YouTubeVideoResponse {
 }
 
 interface YouTubeDownloaderResponse {
+  // Campos posibles según la API de RapidAPI youtube-video-downloader-and-stream-api
   download_url?: string;
+  url?: string;
+  stream_url?: string;
+  direct_link?: string;
   error?: string;
+  message?: string;
   quality?: string;
+  format?: string;
+  [key: string]: unknown;
 }
 
 function mapToTrack(item: DeezerSearchResponse['data'][0]): Track {
@@ -146,11 +154,17 @@ async function searchYouTubeForTrack(title: string, artist: string, duration: nu
   }
 }
 
-async function resolveYouTubeAudio(videoId: string): Promise<{ streamUrl: string; quality?: string } | null> {
-  if (!RAPIDAPI_KEY) return null;
+interface YouTubeAudioResult {
+  streamUrl: string | null;
+  quality?: string;
+  error?: string;
+}
+
+async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult> {
+  if (!RAPIDAPI_KEY) return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada' };
 
   try {
-    const downloaderUrl = new URL(`${YOUTUBE_DOWNLOADER_BASE}/download`);
+    const downloaderUrl = new URL(YOUTUBE_DOWNLOADER_URL);
     downloaderUrl.searchParams.set('id', videoId);
     downloaderUrl.searchParams.set('quality', 'highestaudio');
 
@@ -163,10 +177,21 @@ async function resolveYouTubeAudio(videoId: string): Promise<{ streamUrl: string
       },
     });
 
-    if (response.error || !response.download_url) return null;
-    return { streamUrl: response.download_url, quality: response.quality };
-  } catch {
-    return null;
+    // Intentar extraer URL de varios campos posibles
+    const streamUrl = response.download_url || response.url || response.stream_url || response.direct_link;
+    const errorMsg = response.error || response.message;
+
+    if (errorMsg) {
+      return { streamUrl: null, quality: response.quality as string | undefined, error: errorMsg };
+    }
+
+    if (!streamUrl) {
+      return { streamUrl: null, quality: response.quality as string | undefined, error: 'Respuesta sin URL de stream' };
+    }
+
+    return { streamUrl, quality: response.quality as string | undefined };
+  } catch (error) {
+    return { streamUrl: null, error: error instanceof Error ? error.message : 'Error de red' };
   }
 }
 
@@ -193,7 +218,7 @@ export async function resolveYouTubeTrack(sourceId: string): Promise<ResolveAudi
 
   return {
     ok: false,
-    error: 'No se pudo obtener audio completo desde YouTube downloader',
+    error: ytAudio?.error || 'No se pudo obtener audio completo desde YouTube downloader',
     code: 'YOUTUBE_DOWNLOADER_FAILED',
   };
 }
@@ -295,7 +320,8 @@ export async function resolveDeezerTrackHybrid(sourceId: string): Promise<Resolv
             warning: undefined,
           };
         }
-        warnings.push('YouTube video encontrado pero no se pudo obtener audio completo');
+        const downloaderError = ytAudio?.error || 'Error desconocido del downloader';
+        warnings.push(`YouTube video encontrado pero no se pudo obtener audio completo: ${downloaderError}`);
       } else {
         warnings.push('No se encontró video de YouTube coincidente');
       }
