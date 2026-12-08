@@ -282,9 +282,7 @@ export async function resolveDeezerTrackHybrid(sourceId: string): Promise<Resolv
       audioSource: 'preview',
       resolvedFrom: 'deezer',
       originalSource: 'deezer',
-      warning: warnings.length > 0
-        ? `Reproduciendo preview de 30s (Deezer). Motivo: ${warnings.join('; ')}`
-        : 'Reproduciendo preview de 30s (Deezer). Audio completo no disponible.',
+      warning: 'Se reproduce el preview de 30s de Deezer porque no se pudo obtener el audio completo desde la fuente alternativa.',
     };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Error desconocido', code: 'RESOLVE_ERROR' };

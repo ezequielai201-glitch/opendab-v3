@@ -180,14 +180,14 @@ export function usePlayer() {
         throw new Error(`Origen: ${response.status}`);
       }
     } catch (err) {
-      const msg = 'No se pudo verificar el stream (HEAD falló)';
+      const msg = 'No se pudo iniciar la reproducción: falló la verificación del stream (HEAD request)';
       setState((prev) => ({ ...prev, loading: false, error: msg }));
       emitDiagnostic({
         action: 'Reproducir',
         trackId,
         step: 'proxy HEAD request',
         message: msg,
-        details: `proxyUrl: ${proxyUrl}\nError: ${err instanceof Error ? err.message : 'Error de red'}`,
+        details: `Paso: proxy HEAD request\nStatus/Error: ${err instanceof Error ? err.message : 'Error de red'}\naudio.error?.code: N/A (antes de audio.play())\naudio.readyState: ${audio.readyState}\nproxyUrl: ${proxyUrl}`,
         level: 'error',
       });
       return;
@@ -227,8 +227,8 @@ export function usePlayer() {
         action: 'Reproducir',
         trackId,
         step: 'audio.play()',
-        message: `Excepción en audio.play(): ${message}`,
-        details: `proxyUrl: ${proxyUrl}\nError: ${message}\nNombre: ${error instanceof Error ? error.name : 'Unknown'}`,
+        message: 'No se pudo mantener la reproducción del audio',
+        details: `Paso: audio.play()\nStatus/Error: ${message}\naudio.error?.code: ${audio.error?.code ?? 'N/A'}\naudio.readyState: ${audio.readyState}\nproxyUrl: ${proxyUrl}`,
         level: 'error',
       });
     }
