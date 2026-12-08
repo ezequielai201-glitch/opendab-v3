@@ -70,27 +70,15 @@ export function ResultsToolbar({ tracks, onTracksChange }: ResultsToolbarProps) 
   const [sortField, setSortField] = useState<SortField>('title');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [groupField, setGroupField] = useState<GroupField>('none');
-  const [searchFilter, setSearchFilter] = useState('');
 
   const sortedTracks = useMemo(() => {
     let result = [...tracks];
-
-    // Filtro de búsqueda local
-    if (searchFilter.trim()) {
-      const filter = searchFilter.toLowerCase().trim();
-      result = result.filter(
-        (t) =>
-          t.title.toLowerCase().includes(filter) ||
-          t.artist.toLowerCase().includes(filter) ||
-          (t.album || '').toLowerCase().includes(filter)
-      );
-    }
 
     // Ordenamiento
     result.sort((a, b) => compareTracks(a, b, sortField, sortDirection));
 
     return result;
-  }, [tracks, sortField, sortDirection, searchFilter]);
+  }, [tracks, sortField, sortDirection]);
 
   const groupedTracks = useMemo(() => {
     if (groupField === 'none') return [{ key: 'all', tracks: sortedTracks }];
@@ -126,27 +114,6 @@ export function ResultsToolbar({ tracks, onTracksChange }: ResultsToolbarProps) 
 
   return (
     <div className="flex flex-col sm:flex-row gap-3 mb-4 p-3 bg-card border border-card-border rounded-xl">
-      {/* Filtro de búsqueda local */}
-      <div className="relative flex-1 min-w-0">
-        <svg
-          className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground/50"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-        </svg>
-        <input
-          type="search"
-          value={searchFilter}
-          onChange={(e) => setSearchFilter(e.target.value)}
-          placeholder="Filtrar resultados (título, artista, álbum)..."
-          className="w-full pl-10 pr-4 py-2 bg-input border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
-          aria-label="Filtrar resultados por título, artista o álbum"
-        />
-      </div>
-
       {/* Controles de ordenamiento y agrupación */}
       <div className="flex flex-wrap items-center gap-2">
         {/* Ordenar por */}
@@ -209,7 +176,6 @@ export function ResultsToolbar({ tracks, onTracksChange }: ResultsToolbarProps) 
         {/* Contador */}
         <span className="text-xs text-muted-foreground px-2">
           {tracks.length} track{tracks.length !== 1 ? 's' : ''}
-          {searchFilter && ` • ${flatTracks.length} coinciden`}
         </span>
       </div>
     </div>
