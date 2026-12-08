@@ -202,6 +202,7 @@ export function ArtistView({ artist, onBack, onAlbumClick }: ArtistViewProps) {
                 key={album.id}
                 album={album}
                 onClick={() => onAlbumClick(album)}
+                fallbackArtistName={artist.name}
               />
             ))}
           </div>

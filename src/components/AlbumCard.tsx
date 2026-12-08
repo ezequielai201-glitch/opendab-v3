@@ -5,9 +5,10 @@ import { type Album } from './ArtistView';
 interface AlbumCardProps {
   album: Album;
   onClick: () => void;
+  fallbackArtistName?: string;
 }
 
-export function AlbumCard({ album, onClick }: AlbumCardProps) {
+export function AlbumCard({ album, onClick, fallbackArtistName }: AlbumCardProps) {
   const formatDate = (dateStr: string): string => {
     try {
       const year = dateStr.split('-')[0];
@@ -16,6 +17,12 @@ export function AlbumCard({ album, onClick }: AlbumCardProps) {
       return dateStr;
     }
   };
+
+  // Usar artistName del álbum, con fallback al artista padre de ArtistView
+  const displayArtistName = album.artistName?.trim() ? album.artistName : (fallbackArtistName ?? 'Artista desconocido');
+
+  // Solo mostrar badge de trackCount si es > 0
+  const showTrackCount = album.trackCount && album.trackCount > 0;
 
   return (
     <article
@@ -29,7 +36,7 @@ export function AlbumCard({ album, onClick }: AlbumCardProps) {
       }}
       tabIndex={0}
       role="button"
-      aria-label={`Ver álbum ${album.title}, ${album.trackCount} temas, ${formatDate(album.releaseDate)}`}
+      aria-label={`Ver álbum ${album.title}${showTrackCount ? `, ${album.trackCount} temas` : ''}, ${formatDate(album.releaseDate)}`}
     >
       <div className="relative aspect-square bg-muted overflow-hidden">
         {album.artworkUrl ? (
@@ -56,16 +63,18 @@ export function AlbumCard({ album, onClick }: AlbumCardProps) {
             <path d="M8 5v14l11-7z" />
           </svg>
         </div>
-        <div className="absolute bottom-3 right-3 px-2 py-1 text-xs font-medium text-white bg-black/70 rounded">
-          {album.trackCount} tema{album.trackCount !== 1 ? 's' : ''}
-        </div>
+        {showTrackCount && (
+          <div className="absolute bottom-3 right-3 px-2 py-1 text-xs font-medium text-white bg-black/70 rounded">
+            {album.trackCount} tema{album.trackCount !== 1 ? 's' : ''}
+          </div>
+        )}
       </div>
       <div className="p-4 space-y-1">
         <h3 className="font-semibold text-foreground truncate group-hover:text-primary transition-colors" title={album.title}>
           {album.title}
         </h3>
-        <p className="text-sm text-muted-foreground truncate" title={album.artistName}>
-          {album.artistName}
+        <p className="text-sm text-muted-foreground truncate" title={displayArtistName}>
+          {displayArtistName}
         </p>
         <p className="text-xs text-muted-foreground/70">
           {formatDate(album.releaseDate)} • {album.type === 'album' ? 'Álbum' : album.type === 'ep' ? 'EP' : album.type === 'single' ? 'Single' : album.type}
