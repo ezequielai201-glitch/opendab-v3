@@ -100,8 +100,25 @@ export function usePlayer() {
 
   const validateAndBuildProxyUrl = useCallback((streamUrl: string): ProxyValidationResult => {
     try {
-      const url = new URL(streamUrl);
-      if (url.protocol !== 'https:') return { proxyUrl: null, rejectedHost: null, message: 'Protocolo no HTTPS' };
+      // Detectar si ya es una URL de proxy (/api/proxy?url=... o https://.../api/proxy?url=...)
+      let targetUrlString: string;
+      const proxyParamMatch = streamUrl.match(/[?&]url=([^&]+)/);
+
+      if (proxyParamMatch) {
+        // Es una URL de proxy: extraer y decodificar el parámetro url
+        targetUrlString = decodeURIComponent(proxyParamMatch[1]);
+      } else {
+        // URL directa: usar tal cual
+        targetUrlString = streamUrl;
+      }
+
+      const targetUrl = new URL(targetUrlString);
+
+      // Solo permitir HTTPS para la URL de destino final
+      if (targetUrl.protocol !== 'https:') {
+        return { proxyUrl: null, rejectedHost: null, message: 'Protocolo no HTTPS en URL de destino' };
+      }
+
       const allowedDomains = [
         // YouTube / Google Video
         'googlevideo.com',
@@ -123,13 +140,18 @@ export function usePlayer() {
         'dzcdn.net',
         'preview.deezer.com',
       ];
-      const hostname = url.hostname.toLowerCase().replace(/^www\./, '');
+
+      const hostname = targetUrl.hostname.toLowerCase().replace(/^www\./, '');
       const allowed = allowedDomains.some((d) => hostname === d || hostname.endsWith(`.${d}`));
+
       if (!allowed) {
         const msg = 'URL de origen no permitida (dominio no en whitelist)';
         return { proxyUrl: null, rejectedHost: hostname, message: msg };
       }
-      return { proxyUrl: `/api/proxy?url=${encodeURIComponent(streamUrl)}`, rejectedHost: null, message: null };
+
+      // Construir URL de proxy una sola vez (usando la URL original directa, no la ya proxyfiada)
+      const finalProxyUrl = `/api/proxy?url=${encodeURIComponent(targetUrlString)}`;
+      return { proxyUrl: finalProxyUrl, rejectedHost: null, message: null };
     } catch {
       return { proxyUrl: null, rejectedHost: null, message: 'URL inválida' };
     }
