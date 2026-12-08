@@ -4,6 +4,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { AlbumCard } from './AlbumCard';
+import { extractApiErrorMessage } from '@/lib/error-utils';
 
 export interface Artist {
   id: number;
@@ -61,7 +62,8 @@ export function ArtistView({ artist, onBack, onAlbumClick }: ArtistViewProps) {
         if (contentType.includes('application/json')) {
           try {
             const errorData = await response.json();
-            errorMessage = errorData.error || errorData.message || errorMessage;
+            const extracted = extractApiErrorMessage(errorData);
+            if (extracted) errorMessage = extracted;
           } catch {
             // Ignore JSON parse error, use status text
           }

@@ -1,3 +1,5 @@
+import { extractApiErrorMessage, toError } from './error-utils';
+
 interface CacheEntry<T> {
   data: T;
   expiresAt: number;
@@ -66,7 +68,8 @@ export async function fetchWithRetry<T>(
         if (contentType.includes('application/json')) {
           try {
             const errorData = await response.json();
-            errorMessage = errorData.error || errorData.message || errorMessage;
+            const extracted = extractApiErrorMessage(errorData);
+            if (extracted) errorMessage = extracted;
           } catch {
             // Ignore JSON parse error, use status text
           }
@@ -90,7 +93,7 @@ export async function fetchWithRetry<T>(
       return data;
     } catch (error) {
       clearTimeout(timeoutId);
-      lastError = error instanceof Error ? error : new Error(String(error));
+      lastError = toError(error);
 
       if (attempt < maxRetries && lastError.name !== 'AbortError') {
         const delayMs = Math.min(1000 * 2 ** attempt, 10000);

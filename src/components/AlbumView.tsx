@@ -7,6 +7,7 @@ import { TrackCard } from './TrackCard';
 import { ResultsToolbar } from './ResultsToolbar';
 import type { Track } from '@/types/media';
 import { type Album } from './ArtistView';
+import { extractApiErrorMessage } from '@/lib/error-utils';
 
 interface AlbumViewProps {
   album: Album;
@@ -72,7 +73,8 @@ export function AlbumView({
         if (contentType.includes('application/json')) {
           try {
             const errorData = await response.json();
-            errorMessage = errorData.error || errorData.message || errorMessage;
+            const extracted = extractApiErrorMessage(errorData);
+            if (extracted) errorMessage = extracted;
           } catch {
             // Ignore JSON parse error, use status text
           }

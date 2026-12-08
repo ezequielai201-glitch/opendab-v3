@@ -58,19 +58,27 @@ function mapToTrack(item: YouTubeSearchResponse['items'][0]): Track | null {
 export async function searchYouTube(query: string, limit = 20): Promise<SearchResponse> {
   const warnings: string[] = [];
 
-  if (!YOUTUBE_API_KEY) {
+  // TypeScript narrows YOUTUBE_API_KEY after this check, but not in nested functions
+  const apiKey: string = YOUTUBE_API_KEY!;
+  if (!apiKey) {
     warnings.push('YouTube: API key no configurada (YOUTUBE_API_KEY)');
     return { tracks: [], warnings };
   }
 
-  try {
+  /**
+   * Ejecuta la búsqueda con o sin filtro de categoría.
+   * Primero intenta con categoría 'Music' (10), y si no hay resultados, reintenta sin filtro.
+   */
+  async function doSearch(useCategoryFilter: boolean): Promise<{ tracks: Track[]; warnings: string[] }> {
     const searchUrl = new URL(`${YOUTUBE_API_BASE}/search`);
     searchUrl.searchParams.set('part', 'snippet');
     searchUrl.searchParams.set('q', query);
     searchUrl.searchParams.set('type', 'video');
-    searchUrl.searchParams.set('videoCategoryId', VIDEO_CATEGORY_ID_MUSIC);
+    if (useCategoryFilter) {
+      searchUrl.searchParams.set('videoCategoryId', VIDEO_CATEGORY_ID_MUSIC);
+    }
     searchUrl.searchParams.set('maxResults', String(Math.min(limit, 50)));
-    searchUrl.searchParams.set('key', YOUTUBE_API_KEY);
+    searchUrl.searchParams.set('key', apiKey);
 
     const searchResponse = await fetchWithRetry<YouTubeSearchResponse>(searchUrl.toString(), {
       ttlMs: 300_000,
@@ -79,21 +87,30 @@ export async function searchYouTube(query: string, limit = 20): Promise<SearchRe
 
     if (searchResponse.error) {
       const reason = searchResponse.error.errors?.[0]?.reason;
-      if (reason === 'quotaExceeded' || searchResponse.error.code === 403) {
-        warnings.push('YouTube: Cuota de API excedida');
-        return { tracks: [], warnings };
+      const code = searchResponse.error.code;
+      const message = searchResponse.error.message ?? 'Error desconocido de YouTube API';
+
+      // Manejo específico de errores conocidos de YouTube API
+      if (reason === 'quotaExceeded' || code === 403) {
+        throw new Error('YouTube: Cuota de API excedida (quotaExceeded)');
       }
-      warnings.push(`YouTube: ${searchResponse.error.message}`);
-      return { tracks: [], warnings };
+      if (code === 429) {
+        throw new Error('YouTube: Demasiadas solicitudes (rate limit)');
+      }
+      if (code === 400) {
+        throw new Error(`YouTube: Parámetros inválidos - ${message}`);
+      }
+      // Error genérico con el mensaje de la API
+      throw new Error(`YouTube: ${message}`);
     }
 
     const videoIds = searchResponse.items.map((item) => item.id.videoId).join(',');
-    if (!videoIds) return { tracks: [], warnings };
+    if (!videoIds) return { tracks: [], warnings: [] };
 
     const detailsUrl = new URL(`${YOUTUBE_API_BASE}/videos`);
     detailsUrl.searchParams.set('part', 'contentDetails,snippet');
     detailsUrl.searchParams.set('id', videoIds);
-    detailsUrl.searchParams.set('key', YOUTUBE_API_KEY);
+    detailsUrl.searchParams.set('key', apiKey);
 
     const detailsResponse = await fetchWithRetry<YouTubeVideoResponse>(detailsUrl.toString(), {
       ttlMs: 300_000,
@@ -110,9 +127,23 @@ export async function searchYouTube(query: string, limit = 20): Promise<SearchRe
       if (track) tracks.push(track);
     }
 
-    return { tracks: tracks.slice(0, limit), warnings };
+    return { tracks: tracks.slice(0, limit), warnings: [] };
+  }
+
+  try {
+    // Primer intento: con filtro de categoría Music
+    let result = await doSearch(true);
+
+    // Si no hay resultados, reintentar sin filtro de categoría
+    // (algunos videos de música no están categorizados como 'Music' en YouTube)
+    if (result.tracks.length === 0) {
+      result = await doSearch(false);
+    }
+
+    return { tracks: result.tracks, warnings: [...warnings, ...result.warnings] };
   } catch (error) {
-    warnings.push(`YouTube: ${error instanceof Error ? error.message : 'Error desconocido'}`);
+    // El error ya viene formateado como string legible desde doSearch
+    warnings.push(error instanceof Error ? error.message : 'Error desconocido');
     return { tracks: [], warnings };
   }
 }
