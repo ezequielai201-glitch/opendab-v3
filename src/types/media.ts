@@ -5,7 +5,9 @@ export interface Track {
   id: string;
   title: string;
   artist: string;
+  artistId?: number;
   album?: string;
+  albumId?: number;
   duration?: number;
   artworkUrl?: string;
   source: Source;

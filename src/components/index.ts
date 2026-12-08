@@ -8,4 +8,7 @@ export { ResultsGrid } from './ResultsGrid';
 export { ResultsToolbar } from './ResultsToolbar';
 export { PlayerBar } from './PlayerBar';
 export { SearchSection } from './SearchSection';
+export { ArtistView } from './ArtistView';
+export { AlbumView } from './AlbumView';
+export { AlbumCard } from './AlbumCard';
 export { DiagnosticProvider, useDiagnostic, type DiagnosticToast, type DiagnosticLevel } from './DiagnosticToast';

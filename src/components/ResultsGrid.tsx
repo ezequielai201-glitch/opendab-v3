@@ -14,6 +14,8 @@ interface ResultsGridProps {
   onPlay: (track: Track) => void;
   onDownload: (track: Track) => void;
   downloadStates?: Map<string, { loading: boolean; error?: string }>;
+  onArtistClick?: (artist: string, artistId?: number) => void | Promise<void>;
+  onAlbumClick?: (album: string, albumId?: number) => void | Promise<void>;
 }
 
 export function ResultsGrid({
@@ -25,6 +27,8 @@ export function ResultsGrid({
   onPlay,
   onDownload,
   downloadStates = new Map(),
+  onArtistClick,
+  onAlbumClick,
 }: ResultsGridProps) {
   const [displayTracks, setDisplayTracks] = useState<Track[]>(tracks);
   const prevTracksRef = useRef<Track[]>(tracks);
@@ -111,6 +115,8 @@ export function ResultsGrid({
               onDownload={onDownload}
               downloadLoading={downloadState?.loading ?? false}
               downloadError={downloadState?.error}
+              onArtistClick={onArtistClick}
+              onAlbumClick={onAlbumClick}
             />
           );
         })}

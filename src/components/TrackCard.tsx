@@ -11,6 +11,8 @@ interface TrackCardProps {
   onDownload: (track: Track) => void;
   downloadLoading?: boolean;
   downloadError?: string;
+  onArtistClick?: (artist: string, artistId?: number) => void | Promise<void>;
+  onAlbumClick?: (album: string, albumId?: number) => void | Promise<void>;
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -31,6 +33,8 @@ export function TrackCard({
   onDownload,
   downloadLoading = false,
   downloadError,
+  onArtistClick,
+  onAlbumClick,
 }: TrackCardProps) {
   const [imageError, setImageError] = useState(false);
   const [showOverlay, setShowOverlay] = useState(false);
@@ -135,14 +139,42 @@ export function TrackCard({
         <h3 className="font-semibold text-foreground truncate" title={track.title}>
           {track.title}
         </h3>
-        <p className="text-sm text-muted-foreground truncate" title={track.artist}>
-          {track.artist}
-        </p>
-        {track.album && (
+        {onArtistClick && track.artistId ? (
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onArtistClick(track.artist, track.artistId);
+            }}
+            className="text-sm text-muted-foreground hover:text-primary transition-colors truncate focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
+            title={track.artist}
+            aria-label={`Ver artista ${track.artist}`}
+          >
+            {track.artist}
+          </button>
+        ) : (
+          <p className="text-sm text-muted-foreground truncate" title={track.artist}>
+            {track.artist}
+          </p>
+        )}
+        {track.album && onAlbumClick && track.albumId ? (
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onAlbumClick(track.album as string, track.albumId);
+            }}
+            className="text-xs text-muted-foreground/70 hover:text-primary transition-colors truncate focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
+            title={track.album}
+            aria-label={`Ver álbum ${track.album}`}
+          >
+            {track.album}
+          </button>
+        ) : track.album ? (
           <p className="text-xs text-muted-foreground/70 truncate" title={track.album}>
             {track.album}
           </p>
-        )}
+        ) : null}
 
         <div className="flex items-center justify-between pt-2 border-t border-border">
           <div className="flex items-center gap-2">

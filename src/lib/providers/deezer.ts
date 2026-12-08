@@ -61,8 +61,8 @@ interface DeezerSearchResponse {
   data: Array<{
     id: number;
     title: string;
-    artist: { name: string };
-    album: { title: string; cover_medium: string; cover_big: string };
+    artist: { id: number; name: string };
+    album: { id: number; title: string; cover_medium: string; cover_big: string };
     duration: number;
     preview: string;
   }>;
@@ -74,8 +74,8 @@ interface DeezerSearchResponse {
 interface DeezerTrackResponse {
   id: number;
   title: string;
-  artist: { name: string };
-  album: { title: string; cover_medium: string; cover_big: string };
+  artist: { id: number; name: string };
+  album: { id: number; title: string; cover_medium: string; cover_big: string };
   duration: number;
   preview: string;
   error?: { message: string; code: number };
@@ -121,7 +121,9 @@ function mapToTrack(item: DeezerSearchResponse['data'][0]): Track {
     id: `deezer:${item.id}`,
     title: item.title,
     artist: item.artist.name,
+    artistId: item.artist.id,
     album: item.album.title,
+    albumId: item.album.id,
     duration: item.duration,
     artworkUrl: item.album.cover_big || item.album.cover_medium,
     source: 'deezer',

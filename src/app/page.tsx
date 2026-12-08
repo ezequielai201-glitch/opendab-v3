@@ -10,13 +10,39 @@ import {
   SearchSection,
   ResultsGrid,
   PlayerBar,
+  ArtistView,
+  AlbumView,
 } from '@/components';
+
+interface DeezerArtist {
+  id: number;
+  name: string;
+  picture_big?: string;
+  picture_xl?: string;
+  nb_fan?: number;
+}
+
+interface Album {
+  id: string;
+  title: string;
+  artworkUrl?: string;
+  releaseDate: string;
+  trackCount: number;
+  type: string;
+  artistId: number;
+  artistName: string;
+}
 
 export default function Home() {
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<SearchSource>('all');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [downloadStates, setDownloadStates] = useState<Map<string, { loading: boolean; error?: string }>>(new Map());
+
+  // Drill-down navigation state
+  const [viewMode, setViewMode] = useState<'search' | 'artist' | 'album'>('search');
+  const [selectedArtist, setSelectedArtist] = useState<DeezerArtist | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
 
   const {
     tracks,
@@ -334,6 +360,50 @@ export default function Home() {
     stop();
   }, [stop]);
 
+  // Drill-down handlers
+  const handleArtistClick = useCallback(async (artistName: string, artistId?: number) => {
+    if (!artistId) return;
+    try {
+      const response = await fetch(`/api/deezer/artist/${artistId}`);
+      const data = await response.json();
+
+      if (!data.ok) {
+        throw new Error(data.error || 'Error al cargar artista');
+      }
+
+      setSelectedArtist(data.artist);
+      setViewMode('artist');
+      setSelectedAlbum(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error al cargar artista';
+      addToast({
+        level: 'error',
+        action: 'Navegar',
+        trackTitle: artistName,
+        source: 'deezer',
+        message: 'No se pudo cargar el artista',
+        details: message,
+        dismissible: true,
+      });
+    }
+  }, [addToast]);
+
+  const handleAlbumClick = useCallback((album: Album) => {
+    setSelectedAlbum(album);
+    setViewMode('album');
+  }, []);
+
+  const handleBackToSearch = useCallback(() => {
+    setViewMode('search');
+    setSelectedArtist(null);
+    setSelectedAlbum(null);
+  }, []);
+
+  const handleBackToArtist = useCallback(() => {
+    setViewMode('artist');
+    setSelectedAlbum(null);
+  }, []);
+
   const currentTrack = useMemo(() => {
     if (!currentTrackId) return null;
     return tracks.find(t => t.id === currentTrackId) || null;
@@ -356,16 +426,56 @@ export default function Home() {
           onErrorDismiss={handleErrorDismiss}
         />
 
-        <ResultsGrid
-          tracks={tracks}
-          loading={searchLoading}
-          currentTrackId={currentTrackId}
-          playing={playing}
-          playerLoading={playerLoading}
-          onPlay={handlePlay}
-          onDownload={handleDownload}
-          downloadStates={downloadStates}
-        />
+        {viewMode === 'search' && (
+          <ResultsGrid
+            tracks={tracks}
+            loading={searchLoading}
+            currentTrackId={currentTrackId}
+            playing={playing}
+            playerLoading={playerLoading}
+            onPlay={handlePlay}
+            onDownload={handleDownload}
+            downloadStates={downloadStates}
+            onArtistClick={handleArtistClick}
+            onAlbumClick={(albumTitle, albumId) => {
+              // Para navegar desde el álbum en la vista de búsqueda, necesitamos buscar el álbum en Deezer
+              const track = tracks.find(t => t.album === albumTitle && t.albumId === albumId);
+              if (track) {
+                handleAlbumClick({
+                  id: `deezer:album:${albumId}`,
+                  title: albumTitle,
+                  artworkUrl: track.artworkUrl,
+                  releaseDate: '', // Se obtendrá en AlbumView
+                  trackCount: 0,
+                  type: 'album',
+                  artistId: track.artistId || 0,
+                  artistName: track.artist,
+                });
+              }
+            }}
+          />
+        )}
+
+        {viewMode === 'artist' && selectedArtist && (
+          <ArtistView
+            artist={selectedArtist}
+            onBack={handleBackToSearch}
+            onAlbumClick={handleAlbumClick}
+          />
+        )}
+
+        {viewMode === 'album' && selectedAlbum && (
+          <AlbumView
+            album={selectedAlbum}
+            onBack={handleBackToArtist}
+            onPlay={handlePlay}
+            onDownload={handleDownload}
+            currentTrackId={currentTrackId}
+            playing={playing}
+            playerLoading={playerLoading}
+            downloadStates={downloadStates}
+          />
+        )}
       </main>
 
       <PlayerBar
