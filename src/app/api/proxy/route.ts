@@ -57,19 +57,59 @@ async function resolveHostname(hostname: string): Promise<string[]> {
   }
 }
 
-function getFilenameFromUrl(url: string): string {
+/**
+ * Determine file extension from format param or content-type
+ * Based on mp3-downloader-v2-main/app/api/download/route.ts
+ */
+function getExtension(formatParam: string | null, contentType: string | null): string {
+  const fmt = (formatParam || '').toLowerCase();
+  if (fmt === 'mp3' || fmt === 'm4a' || fmt === 'mp4') return fmt;
+  if (contentType?.includes('mpeg')) return 'mp3';
+  if (contentType?.includes('mp4') && contentType?.includes('audio')) return 'm4a';
+  if (contentType?.includes('video/mp4')) return 'mp4';
+  if (contentType?.includes('audio/mp4') || contentType?.includes('audio/aac')) return 'm4a';
+  return 'mp3'; // default
+}
+
+/**
+ * Sanitize filename for safe filesystem usage
+ * Based on mp3-downloader-v2-main/app/api/download/route.ts
+ */
+function sanitizeFilename(input: string, fallback: string): string {
+  const cleaned = input
+    .normalize('NFKD')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+/**
+ * Get filename from URL or generate a fallback
+ */
+function getFilenameFromUrl(url: string, formatParam: string | null, contentType: string | null): string {
   try {
     const pathname = new URL(url).pathname;
-    const filename = pathname.split('/').pop() || 'audio.mp3';
-    return filename.includes('.') ? filename : `${filename}.mp3`;
+    const filename = pathname.split('/').pop() || 'audio';
+    const ext = getExtension(formatParam, contentType);
+    // If filename already has extension, use it; otherwise add detected extension
+    if (filename.includes('.') && !filename.endsWith('.mp3') && !filename.endsWith('.m4a') && !filename.endsWith('.mp4')) {
+      // Has some extension, keep it but ensure it's valid
+      return filename;
+    }
+    return filename.includes('.') ? filename : `${filename}.${ext}`;
   } catch {
-    return 'audio.mp3';
+    const ext = getExtension(formatParam, contentType);
+    return `audio.${ext}`;
   }
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const urlParam = request.nextUrl.searchParams.get('url');
   const download = request.nextUrl.searchParams.get('download') === '1';
+  const format = request.nextUrl.searchParams.get('format'); // mp3, m4a, mp4
+  const title = request.nextUrl.searchParams.get('title') || '';
 
   if (!urlParam) {
     return NextResponse.json({ ok: false, error: 'Parámetro "url" requerido', code: 'MISSING_URL' }, { status: 400 });
@@ -105,7 +145,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const rangeHeader = request.headers.get('range');
   const headers: HeadersInit = {
-    'User-Agent': 'OpenDAB/3.0',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     Accept: '*/*',
   };
 
@@ -133,14 +173,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    const contentType = response.headers.get('Content-Type') || 'application/octet-stream';
     const proxyHeaders = new Headers();
-    proxyHeaders.set('Content-Type', response.headers.get('Content-Type') || 'application/octet-stream');
+    proxyHeaders.set('Content-Type', contentType);
     proxyHeaders.set('Accept-Ranges', 'bytes');
     proxyHeaders.set('Cache-Control', 'public, max-age=3600');
 
     if (download) {
-      const filename = getFilenameFromUrl(targetUrl.toString());
-      proxyHeaders.set('Content-Disposition', `attachment; filename="${filename}"`);
+      const filename = getFilenameFromUrl(targetUrl.toString(), format, contentType);
+      // Use sanitized title if provided, otherwise use URL-derived filename
+      const finalFilename = title ? sanitizeFilename(title, filename) : filename;
+      proxyHeaders.set('Content-Disposition', `attachment; filename="${finalFilename}"`);
     }
 
     const contentLength = response.headers.get('Content-Length');

@@ -12,6 +12,7 @@ export interface Track {
   artworkUrl?: string;
   source: Source;
   sourceId: string;
+  trackPosition?: number;
 }
 
 export interface SearchResponse {

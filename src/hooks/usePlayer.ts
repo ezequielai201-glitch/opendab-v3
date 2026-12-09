@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { injectAudioMetadata, AudioMetadataInput } from '@/lib/audioMetadata';
 
 export interface QueueTrack {
   id: string;
@@ -588,7 +589,7 @@ export function usePlayer() {
     setState((prev) => ({ ...prev, queue: [], currentIndex: -1 }));
   }, []);
 
-  const download = useCallback(async (trackId: string, streamUrl: string, filename: string): Promise<boolean> => {
+  const download = useCallback(async (trackId: string, streamUrl: string, filename: string, trackMeta?: Partial<QueueTrack>): Promise<boolean> => {
     const validation = validateAndBuildProxyUrl(streamUrl);
     if (!validation.proxyUrl) {
       const msg = validation.message || 'URL de origen no permitida para descarga (dominio no en whitelist)';
@@ -606,7 +607,8 @@ export function usePlayer() {
     }
     const proxyUrl = validation.proxyUrl;
 
-    const downloadUrl = `${proxyUrl}&download=1`;
+    // Add format parameter to proxy for proper extension detection
+    const downloadUrl = `${proxyUrl}&download=1&format=mp3`;
 
     setState((prev) => ({ ...prev, loading: true, error: null }));
 
@@ -617,14 +619,35 @@ export function usePlayer() {
       }
 
       const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
+
+      // Inject metadata (ID3 tags) for MP3 files
+      const metadataInput: AudioMetadataInput = {
+        audioBlob: blob,
+        format: 'mp3',
+        title: trackMeta?.title || filename.replace(/\.mp3$/i, ''),
+        artist: trackMeta?.artist || 'Unknown Artist',
+        album: trackMeta?.album,
+        artworkUrl: trackMeta?.artworkUrl,
+        year: trackMeta?.album ? new Date().getFullYear().toString() : undefined,
+        genre: undefined,
+        trackNumber: trackMeta?.trackPosition,
+      };
+
+      const metadataResult = await injectAudioMetadata(metadataInput);
+
+      // Trigger download with tagged blob and clean filename
+      const url = URL.createObjectURL(metadataResult.blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = filename;
+      a.download = metadataResult.filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+
+      if (!metadataResult.success && metadataResult.error) {
+        console.warn('Metadata injection warning:', metadataResult.error);
+      }
 
       setState((prev) => ({ ...prev, loading: false }));
       return true;

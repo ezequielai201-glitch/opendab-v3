@@ -21,6 +21,9 @@ const INVIDIOUS_INSTANCES = [
   'https://invidious.snopyta.org',
 ];
 
+// Todas las instancias para fallback de streams
+const ALL_STREAM_INSTANCES = [...PIPED_INSTANCES, ...INVIDIOUS_INSTANCES];
+
 // Caché en memoria para mapeo track -> videoId (TTL 24 horas)
 interface VideoIdCacheEntry {
   videoId: string;
@@ -112,7 +115,11 @@ type DownloaderErrorCode =
   | 'NETWORK_ERROR'
   | 'SERVER_ERROR'
   | 'MISSING_API_KEY'
-  | 'UNKNOWN_ERROR';
+  | 'UNKNOWN_ERROR'
+  | 'ALL_FAILED'
+  | 'RAPIDAPI_ALL_FAILED'
+  | `HTTP_${number}`
+  | 'PIPED_STREAM_FAILED';
 
 interface DownloaderError {
   code: DownloaderErrorCode;
@@ -620,6 +627,7 @@ interface YouTubeAudioResult {
   quality?: string;
   error?: string;
   errorCode?: DownloaderErrorCode;
+  warning?: string;
 }
 
 /**
@@ -723,6 +731,46 @@ function extractStreamUrl(data: unknown): { url: string | null; quality?: string
 }
 
 async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult> {
+  // === INTENTO 1: RapidAPI (youtube-video-downloader-and-stream-api) ===
+  if (RAPIDAPI_KEY) {
+    const rapidApiResult = await resolveYouTubeAudioViaRapidAPI(videoId);
+    if (rapidApiResult.streamUrl) {
+      return rapidApiResult;
+    }
+    // Si RapidAPI falla, guardar el error para incluirlo en el mensaje final
+    const rapidApiError = rapidApiResult.error;
+    const rapidApiStatus = rapidApiResult.errorCode;
+
+    logSearch('rapidapi-failed', { videoId, error: rapidApiError, errorCode: rapidApiStatus });
+
+    // === INTENTO 2: Piped/Invidious fallback (streams directos) ===
+    const pipedResult = await resolveYouTubeAudioViaPiped(videoId);
+    if (pipedResult.streamUrl) {
+      logSearch('piped-stream-success', { videoId, method: 'piped-stream' });
+      return { ...pipedResult, warning: `RapidAPI falló (${rapidApiStatus || 'error'}), usando stream de Piped/Invidious` };
+    }
+
+    // Si ambos fallan, devolver error combinado con código HTTP de RapidAPI
+    const combinedError = rapidApiError
+      ? `RapidAPI: ${rapidApiError}${rapidApiStatus ? ` (HTTP ${rapidApiStatus})` : ''}. Piped/Invidious: no se pudo obtener stream directo.`
+      : 'RAPIDAPI_KEY no configurada y Piped/Invidious falló';
+    return { streamUrl: null, error: combinedError, errorCode: rapidApiStatus || 'ALL_FAILED' };
+  } else {
+    // Sin RAPIDAPI_KEY: ir directo a Piped/Invidious
+    logSearch('rapidapi-skipped', { videoId, reason: 'no-api-key' });
+    const pipedResult = await resolveYouTubeAudioViaPiped(videoId);
+    if (pipedResult.streamUrl) {
+      return pipedResult;
+    }
+    return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada y Piped/Invidious no devolvió stream válido', errorCode: 'MISSING_API_KEY' };
+  }
+}
+
+/**
+ * Intenta obtener stream via RapidAPI (youtube-video-downloader-and-stream-api)
+ * Basado en mp3-downloader-v2-main/app/api/convert/route.ts
+ */
+async function resolveYouTubeAudioViaRapidAPI(videoId: string): Promise<YouTubeAudioResult> {
   if (!RAPIDAPI_KEY) return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada', errorCode: 'MISSING_API_KEY' };
 
   const baseHeaders = {
@@ -730,26 +778,28 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
     'X-RapidAPI-Host': RAPIDAPI_HOST,
   };
 
-  // Parámetros correctos según mp3-downloader-v2-main y la API de youtube-video-downloader-and-stream-api
+  // Parámetros exactos según mp3-downloader-v2-main
   const buildStreamUrl = (endpoint: string, params: Record<string, string>) => {
     const u = new URL(endpoint);
     Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
     return u.toString();
   };
 
-  // Formatos de audio a probar (mp3, m4a) con calidades
+  // Formatos de audio a probar - ordenados por calidad
   const audioFormats = [
+    { format: 'mp3', audio_quality: '320k', quality: 'audio', quality_mode: 'audio' },
     { format: 'mp3', audio_quality: '256k', quality: 'audio', quality_mode: 'audio' },
     { format: 'mp3', audio_quality: '128k', quality: 'audio', quality_mode: 'audio' },
     { format: 'm4a', audio_quality: '256k', quality: 'audio', quality_mode: 'audio' },
+    { format: 'm4a', audio_quality: '128k', quality: 'audio', quality_mode: 'audio' },
   ];
 
   const attempts: Array<{ name: string; url: string; init: RequestInit }> = [];
 
-  // Endpoint /stream con parámetros correctos
+  // Endpoint principal /stream (como en mp3-downloader-v2-main)
   for (const fmt of audioFormats) {
     attempts.push({
-      name: `GET /stream ${fmt.format} ${fmt.audio_quality}`,
+      name: `RapidAPI /stream ${fmt.format} ${fmt.audio_quality}`,
       url: buildStreamUrl(YOUTUBE_DOWNLOADER_URL, {
         video_id: videoId,
         file_format: fmt.format,
@@ -761,11 +811,11 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
     });
   }
 
-  // Endpoint /streamMedia con parámetros correctos
+  // Endpoint /streamMedia (versión nueva de la API)
   const streamMediaUrl = YOUTUBE_DOWNLOADER_URL.replace('/stream', '/streamMedia');
   for (const fmt of audioFormats) {
     attempts.push({
-      name: `GET /streamMedia ${fmt.format} ${fmt.audio_quality}`,
+      name: `RapidAPI /streamMedia ${fmt.format} ${fmt.audio_quality}`,
       url: buildStreamUrl(streamMediaUrl, {
         video_id: videoId,
         file_format: fmt.format,
@@ -777,29 +827,13 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
     });
   }
 
-  // Fallback: intentos legacy (id/url + quality=highestaudio) por compatibilidad
-  const legacyParams = [
-    { param: 'id', value: videoId },
-    { param: 'url', value: `https://www.youtube.com/watch?v=${videoId}` },
-  ];
-  for (const legacy of legacyParams) {
-    attempts.push({
-      name: `GET /stream legacy ${legacy.param}`,
-      url: buildStreamUrl(YOUTUBE_DOWNLOADER_URL, { [legacy.param]: legacy.value, quality: 'highestaudio' }),
-      init: { method: 'GET', headers: baseHeaders },
-    });
-    attempts.push({
-      name: `GET /streamMedia legacy ${legacy.param}`,
-      url: buildStreamUrl(streamMediaUrl, { [legacy.param]: legacy.value, quality: 'highestaudio' }),
-      init: { method: 'GET', headers: baseHeaders },
-    });
-  }
+  let lastError: { status: number; message: string } | null = null;
 
   for (const attempt of attempts) {
     try {
       const response = await fetch(attempt.url, {
         ...attempt.init,
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(25000),
       });
 
       const responseText = await response.text();
@@ -812,41 +846,143 @@ async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult>
       }
 
       if (!response.ok) {
-        // Clasificar error para diagnóstico
+        // Guardar error con status HTTP exacto
         const classified = classifyDownloaderError(response.status, responseData);
-        // Continuar al siguiente intento, pero loggear para diagnóstico final
+        lastError = { status: response.status, message: classified.message };
+        logSearch('rapidapi-attempt-failed', {
+          attempt: attempt.name,
+          status: response.status,
+          error: classified.message,
+        });
         continue;
       }
 
       // Éxito HTTP 200: buscar URL en toda la estructura
       const errorMsg = responseData?.error || responseData?.message;
       if (errorMsg) {
-        return { streamUrl: null, quality: responseData?.quality as string | undefined, error: errorMsg };
+        lastError = { status: 200, message: errorMsg };
+        logSearch('rapidapi-error-in-200', { attempt: attempt.name, error: errorMsg });
+        continue;
       }
 
       const { url: streamUrl, quality, debugKeys } = extractStreamUrl(responseData);
 
       if (!streamUrl) {
-        // No se encontró URL: devolver diagnóstico con claves encontradas
         const sampleKeys = responseData && typeof responseData === 'object'
           ? Object.keys(responseData as object).slice(0, 30).join(', ')
           : 'respuesta no-JSON o vacía';
-        return {
-          streamUrl: null,
-          quality: responseData?.quality as string | undefined,
-          error: `Respuesta 200 sin URL de stream válida. ${debugKeys}. Primeras claves: ${sampleKeys}`,
-        };
+        lastError = { status: 200, message: `Sin URL de stream. ${debugKeys}. Claves: ${sampleKeys}` };
+        continue;
       }
 
+      logSearch('rapidapi-success', { attempt: attempt.name, videoId, quality });
       return { streamUrl, quality };
     } catch (error) {
-      // Error de red/timeout: probar siguiente formato
+      const msg = error instanceof Error ? error.message : 'Error de red/timeout';
+      lastError = { status: 0, message: msg };
+      logSearch('rapidapi-attempt-exception', { attempt: attempt.name, error: msg });
       continue;
     }
   }
 
-  // Si todos fallaron, intentar clasificar el último error conocido
-  return { streamUrl: null, error: 'Todos los formatos de petición fallaron. Verificar endpoint, parámetros y RAPIDAPI_KEY.', errorCode: 'UNKNOWN_ERROR' };
+  // Todos los intentos fallaron - devolver error con status HTTP exacto
+  const errorMsg = lastError
+    ? `RapidAPI falló: ${lastError.message} (HTTP ${lastError.status})`
+    : 'Todos los formatos de petición RapidAPI fallaron. Verificar endpoint, parámetros y suscripción.';
+  return { streamUrl: null, error: errorMsg, errorCode: lastError ? `HTTP_${lastError.status}` : 'RAPIDAPI_ALL_FAILED' };
+}
+
+/**
+ * Fallback: Obtiene stream de audio directo via Piped/Invidious
+ * Estas instancias públicas devuelven URLs de stream directas (googlevideo.com)
+ * que pueden ser proxyeadas via /api/proxy
+ */
+async function resolveYouTubeAudioViaPiped(videoId: string): Promise<YouTubeAudioResult> {
+  logSearch('piped-stream-start', { videoId, instancesCount: ALL_STREAM_INSTANCES.length });
+
+  for (const instance of ALL_STREAM_INSTANCES) {
+    try {
+      // Piped API: /api/v1/streams/:videoId
+      const streamsUrl = new URL(`${instance}/api/v1/streams/${videoId}`);
+      const response = await fetch(streamsUrl.toString(), {
+        signal: AbortSignal.timeout(15000),
+        headers: { 'Accept': 'application/json' },
+      });
+
+      if (!response.ok) {
+        logSearch('piped-stream-http-error', { instance, videoId, status: response.status });
+        continue;
+      }
+
+      const data = await response.json();
+
+      // Estructura típica de Piped: { audio: [{ url, quality, mimeType, ... }], video: [...] }
+      // Invidious: { adaptiveFormats: [{ url, quality, mimeType, ... }] }
+      let audioFormats: Array<{ url: string; quality?: string; mimeType?: string; bitrate?: number }> = [];
+
+      if (data.audio && Array.isArray(data.audio)) {
+        audioFormats = data.audio;
+      } else if (data.adaptiveFormats && Array.isArray(data.adaptiveFormats)) {
+        audioFormats = data.adaptiveFormats.filter((f: any) => f.mimeType?.includes('audio'));
+      } else if (data.formats && Array.isArray(data.formats)) {
+        audioFormats = data.formats.filter((f: any) => f.mimeType?.includes('audio'));
+      }
+
+      if (!audioFormats.length) {
+        logSearch('piped-stream-no-audio', { instance, videoId, keys: Object.keys(data) });
+        continue;
+      }
+
+      // Ordenar por bitrate/calidad descendente
+      audioFormats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+
+      // Buscar el mejor formato de audio (preferir m4a/mp4 audio, luego opus/webm)
+      let bestFormat = audioFormats[0];
+      for (const fmt of audioFormats) {
+        const mime = fmt.mimeType || '';
+        // Preferir m4a (audio/mp4) > mp3 > opus > webm
+        if (mime.includes('mp4') && mime.includes('audio')) { bestFormat = fmt; break; }
+        if (mime.includes('mpeg')) { bestFormat = fmt; break; }
+      }
+
+      if (!bestFormat?.url) {
+        logSearch('piped-stream-no-url', { instance, videoId });
+        continue;
+      }
+
+      // Verificar que la URL sea válida y de dominio permitido (googlevideo.com)
+      try {
+        const streamUrlObj = new URL(bestFormat.url);
+        const hostname = streamUrlObj.hostname.toLowerCase();
+        if (!hostname.includes('googlevideo.com') && !hostname.includes('google.com')) {
+          logSearch('piped-stream-domain-rejected', { instance, videoId, domain: hostname });
+          continue;
+        }
+      } catch {
+        logSearch('piped-stream-invalid-url', { instance, videoId, url: bestFormat.url });
+        continue;
+      }
+
+      logSearch('piped-stream-success', {
+        instance,
+        videoId,
+        quality: bestFormat.quality,
+        mimeType: bestFormat.mimeType,
+        bitrate: bestFormat.bitrate,
+      });
+
+      return {
+        streamUrl: bestFormat.url,
+        quality: bestFormat.quality || bestFormat.mimeType,
+      };
+    } catch (error) {
+      logSearch('piped-stream-exception', { instance, videoId, error: error instanceof Error ? error.message : 'unknown' });
+      continue;
+    }
+  }
+
+  logSearch('piped-stream-all-failed', { videoId });
+  return { streamUrl: null, error: 'Piped/Invidious: ninguna instancia devolvió stream de audio válido', errorCode: 'PIPED_STREAM_FAILED' };
 }
 
 export async function resolveYouTubeTrack(sourceId: string): Promise<ResolveAudioResponse> {

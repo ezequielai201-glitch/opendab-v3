@@ -299,7 +299,13 @@ export default function Home() {
       }
 
       const filename = `${track.artist} - ${track.title}.mp3`.replace(/[/\\?%*:|"<>]/g, '_');
-      const success = await downloadTrack(trackId, data.streamUrl, filename);
+      const success = await downloadTrack(trackId, data.streamUrl, filename, {
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artworkUrl: track.artworkUrl,
+        trackPosition: track.trackPosition,
+      });
 
       setDownloadStates(prev => {
         const next = new Map(prev);
