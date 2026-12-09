@@ -9,6 +9,18 @@ const YOUTUBE_DOWNLOADER_URL = process.env.RAPIDAPI_VIDEO_ENDPOINT || 'https://y
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_URL).host;
 
+// Instancias Piped/Invidious para búsqueda sin API key (fallback)
+const PIPED_INSTANCES = [
+  'https://pipedapi.kavin.rocks',
+  'https://piped-api.nohost.me',
+  'https://piped.mha.fi',
+];
+const INVIDIOUS_INSTANCES = [
+  'https://yewtu.be',
+  'https://inv.nadeko.net',
+  'https://invidious.snopyta.org',
+];
+
 // Caché en memoria para mapeo track -> videoId (TTL 24 horas)
 interface VideoIdCacheEntry {
   videoId: string;
@@ -38,6 +50,57 @@ function getCachedVideoId(title: string, artist: string, duration: number): Vide
 function setCachedVideoId(title: string, artist: string, duration: number, entry: VideoIdCacheEntry): void {
   const key = getCacheKey(title, artist, duration);
   VIDEO_ID_CACHE.set(key, { ...entry, timestamp: Date.now() });
+}
+
+/**
+ * Limpia y normaliza una cadena para búsqueda: quita acentos, paréntesis, feat., etc.
+ */
+function cleanSearchString(str: string): string {
+  return str
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '') // quita acentos
+    .replace(/[\(\[].*?[\)\]]/g, '') // quita contenido entre paréntesis/corchetes
+    .replace(/\b(feat|ft|featuring|vs|vs\.|prod|produced by|official|audio|video|lyrics|lyric|hd|hq|4k)\b/gi, '') // palabras comunes
+    .replace(/[^\w\s-]/g, ' ') // solo alfanuméricos, espacios, guiones
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Genera múltiples variaciones de consulta para maximizar coincidencias
+ */
+function buildSearchQueries(title: string, artist: string): string[] {
+  const cleanTitle = cleanSearchString(title);
+  const cleanArtist = cleanSearchString(artist);
+
+  const queries = new Set<string>();
+
+  // Variaciones principales
+  if (cleanTitle && cleanArtist) {
+    queries.add(`${cleanTitle} ${cleanArtist}`);
+    queries.add(`${cleanArtist} ${cleanTitle}`);
+    queries.add(`${cleanTitle} ${cleanArtist} official audio`);
+    queries.add(`${cleanArtist} ${cleanTitle} official audio`);
+    queries.add(`${cleanTitle} ${cleanArtist} lyrics`);
+    queries.add(`${cleanArtist} - ${cleanTitle}`);
+  }
+  if (cleanTitle) {
+    queries.add(cleanTitle);
+    queries.add(`${cleanTitle} official audio`);
+  }
+  if (cleanArtist) {
+    queries.add(`${cleanArtist} ${cleanTitle}`);
+  }
+
+  return Array.from(queries).slice(0, 8); // límite razonable
+}
+
+/**
+ * Log de servidor para diagnóstico (sin claves sensibles)
+ */
+function logSearch(stage: string, info: Record<string, unknown>): void {
+  const timestamp = new Date().toISOString();
+  console.log(`[YouTubeSearch] ${timestamp} ${stage}`, JSON.stringify(info));
 }
 
 // Códigos de error estandarizados (basados en mp3-downloader-v2)
@@ -189,7 +252,7 @@ function isValidDuration(seconds: number): boolean {
 
 /**
  * Busca videoId en YouTube usando yt-search (sin API key) como método principal.
- * Devuelve el video que mejor coincida por título, artista y duración.
+ * Prueba múltiples variaciones de consulta y selecciona el mejor candidato por duración (±20s).
  */
 async function searchYouTubeForTrackNoApiKey(
   title: string,
@@ -199,6 +262,7 @@ async function searchYouTubeForTrackNoApiKey(
   // Verificar caché primero
   const cached = getCachedVideoId(title, artist, duration);
   if (cached) {
+    logSearch('cache-hit', { title, artist, duration, videoId: cached.videoId });
     return { videoId: cached.videoId, title: cached.title, duration: cached.duration };
   }
 
@@ -206,49 +270,65 @@ async function searchYouTubeForTrackNoApiKey(
     // Importación dinámica para evitar problemas de ESM/CommonJS
     const { default: ytSearch } = await import('yt-search');
 
-    const query = `${title} ${artist} official audio`;
-    const results = await ytSearch({ query, maxResults: 10 });
+    const queries = buildSearchQueries(title, artist);
+    logSearch('yt-search-start', { title, artist, duration, queriesCount: queries.length, queries: queries.slice(0, 3) });
 
-    if (!results?.videos?.length) return null;
+    let bestMatch: { videoId: string; title: string; duration: number; diff: number; query: string } | null = null;
 
-    // Buscar la mejor coincidencia por duración (diferencia <= 30s)
-    let bestMatch: { videoId: string; title: string; duration: number } | null = null;
-    let bestDiff = Infinity;
+    for (const query of queries) {
+      try {
+        const results = await ytSearch({ query, maxResults: 10 });
 
-    for (const video of results.videos) {
-      if (!video.videoId || !video.duration) continue;
+        if (!results?.videos?.length) {
+          logSearch('yt-search-empty', { query });
+          continue;
+        }
 
-      const ytDuration = parseYtSearchDuration(video.duration);
-      if (!isValidDuration(ytDuration)) continue;
+        logSearch('yt-search-results', { query, count: results.videos.length });
 
-      const durationDiff = Math.abs(ytDuration - duration);
-      if (durationDiff <= 30 && durationDiff < bestDiff) {
-        bestDiff = durationDiff;
-        bestMatch = {
-          videoId: video.videoId,
-          title: video.title,
-          duration: ytDuration,
-        };
-      }
-    }
+        for (const video of results.videos) {
+          if (!video.videoId || !video.duration) continue;
 
-    // Si no hay coincidencia por duración, tomar el primer resultado válido
-    if (!bestMatch) {
-      for (const video of results.videos) {
-        if (!video.videoId || !video.duration) continue;
-        const ytDuration = parseYtSearchDuration(video.duration);
-        if (isValidDuration(ytDuration)) {
-          bestMatch = {
-            videoId: video.videoId,
-            title: video.title,
-            duration: ytDuration,
-          };
+          const ytDuration = parseYtSearchDuration(video.duration);
+          if (!isValidDuration(ytDuration)) continue;
+
+          const durationDiff = Math.abs(ytDuration - duration);
+
+          // Tolerancia ±20s para coincidencia estricta, ±60s para fallback
+          const isGoodMatch = durationDiff <= 20;
+          const isAcceptable = durationDiff <= 60;
+
+          if ((isGoodMatch || isAcceptable) && (!bestMatch || durationDiff < bestMatch.diff)) {
+            bestMatch = {
+              videoId: video.videoId,
+              title: video.title,
+              duration: ytDuration,
+              diff: durationDiff,
+              query,
+            };
+          }
+        }
+
+        // Si encontramos coincidencia buena (≤20s), podemos parar
+        if (bestMatch && bestMatch.diff <= 20) {
           break;
         }
+      } catch (queryError) {
+        logSearch('yt-search-query-error', { query, error: queryError instanceof Error ? queryError.message : 'unknown' });
+        continue;
       }
     }
 
     if (bestMatch) {
+      logSearch('yt-search-best', {
+        videoId: bestMatch.videoId,
+        title: bestMatch.title,
+        duration: bestMatch.duration,
+        targetDuration: duration,
+        diff: bestMatch.diff,
+        query: bestMatch.query,
+      });
+
       // Guardar en caché
       setCachedVideoId(title, artist, duration, {
         videoId: bestMatch.videoId,
@@ -256,120 +336,283 @@ async function searchYouTubeForTrackNoApiKey(
         duration: bestMatch.duration,
         timestamp: Date.now(),
       });
+
+      return { videoId: bestMatch.videoId, title: bestMatch.title, duration: bestMatch.duration };
     }
 
-    return bestMatch;
+    logSearch('yt-search-no-match', { title, artist, duration, queriesTried: queries.length });
+    return null;
   } catch (error) {
-    // Silenciar errores, se usará fallback
+    logSearch('yt-search-error', { title, artist, duration, error: error instanceof Error ? error.message : 'unknown' });
     return null;
   }
 }
 
 /**
  * Busca videoId en YouTube usando YouTube Data API (requiere YOUTUBE_API_KEY).
- * Método fallback cuando yt-search falla.
+ * Método fallback cuando yt-search falla. Prueba múltiples queries y detecta quotaExceeded.
  */
 async function searchYouTubeForTrackWithApiKey(
   title: string,
   artist: string,
   duration: number
-): Promise<{ videoId: string; title: string; duration: number } | null> {
-  if (!YOUTUBE_API_KEY) return null;
+): Promise<{ videoId: string; title: string; duration: number; quotaExceeded?: boolean } | null> {
+  if (!YOUTUBE_API_KEY) {
+    logSearch('youtube-api-skipped', { reason: 'no-api-key' });
+    return null;
+  }
 
   // Verificar caché primero
   const cached = getCachedVideoId(title, artist, duration);
   if (cached) {
+    logSearch('cache-hit', { title, artist, duration, videoId: cached.videoId, source: 'youtube-api' });
     return { videoId: cached.videoId, title: cached.title, duration: cached.duration };
   }
 
-  try {
-    const query = `${title} ${artist} official audio`;
-    const searchUrl = new URL(`${YOUTUBE_API_BASE}/search`);
-    searchUrl.searchParams.set('part', 'snippet');
-    searchUrl.searchParams.set('q', query);
-    searchUrl.searchParams.set('type', 'video');
-    searchUrl.searchParams.set('videoCategoryId', '10');
-    searchUrl.searchParams.set('maxResults', '5');
-    searchUrl.searchParams.set('key', YOUTUBE_API_KEY);
+  const queries = buildSearchQueries(title, artist);
+  logSearch('youtube-api-start', { title, artist, duration, queriesCount: queries.length });
 
-    const searchResponse = await fetchWithRetry<YouTubeSearchResponse>(searchUrl.toString(), {
-      ttlMs: 300_000,
-      timeoutMs: 8000,
-    });
+  for (const query of queries.slice(0, 4)) { // limitar a 4 queries para no gastar mucha cuota
+    try {
+      const searchUrl = new URL(`${YOUTUBE_API_BASE}/search`);
+      searchUrl.searchParams.set('part', 'snippet');
+      searchUrl.searchParams.set('q', query);
+      searchUrl.searchParams.set('type', 'video');
+      searchUrl.searchParams.set('videoCategoryId', '10');
+      searchUrl.searchParams.set('maxResults', '8');
+      searchUrl.searchParams.set('key', YOUTUBE_API_KEY);
 
-    if (searchResponse.error || !searchResponse.items?.length) return null;
+      const searchResponse = await fetchWithRetry<YouTubeSearchResponse>(searchUrl.toString(), {
+        ttlMs: 300_000,
+        timeoutMs: 8000,
+      });
 
-    const videoIds = searchResponse.items.map((item) => item.id.videoId).join(',');
-    const detailsUrl = new URL(`${YOUTUBE_API_BASE}/videos`);
-    detailsUrl.searchParams.set('part', 'contentDetails,snippet');
-    detailsUrl.searchParams.set('id', videoIds);
-    detailsUrl.searchParams.set('key', YOUTUBE_API_KEY);
+      if (searchResponse.error) {
+        const reason = searchResponse.error.errors?.[0]?.reason;
+        const code = searchResponse.error.code;
+        logSearch('youtube-api-search-error', { query, code, reason, message: searchResponse.error.message });
 
-    const detailsResponse = await fetchWithRetry<YouTubeVideoResponse>(detailsUrl.toString(), {
-      ttlMs: 300_000,
-      timeoutMs: 8000,
-    });
+        if (reason === 'quotaExceeded' || code === 403) {
+          return { videoId: '', title: '', duration: 0, quotaExceeded: true };
+        }
+        continue;
+      }
 
-    for (const item of detailsResponse.items) {
-      const ytDuration = parseDuration(item.contentDetails.duration);
-      if (!isValidDuration(ytDuration)) continue;
+      if (!searchResponse.items?.length) {
+        logSearch('youtube-api-empty', { query });
+        continue;
+      }
 
-      const durationDiff = Math.abs(ytDuration - duration);
-      if (durationDiff <= 30) {
-        const result = {
-          videoId: item.id,
-          title: item.snippet.title,
-          duration: ytDuration,
-        };
-        // Guardar en caché
+      logSearch('youtube-api-search-results', { query, count: searchResponse.items.length });
+
+      const videoIds = searchResponse.items.map((item) => item.id.videoId).join(',');
+      const detailsUrl = new URL(`${YOUTUBE_API_BASE}/videos`);
+      detailsUrl.searchParams.set('part', 'contentDetails,snippet');
+      detailsUrl.searchParams.set('id', videoIds);
+      detailsUrl.searchParams.set('key', YOUTUBE_API_KEY);
+
+      const detailsResponse = await fetchWithRetry<YouTubeVideoResponse>(detailsUrl.toString(), {
+        ttlMs: 300_000,
+        timeoutMs: 8000,
+      });
+
+      let bestMatch: { videoId: string; title: string; duration: number; diff: number } | null = null;
+
+      for (const item of detailsResponse.items) {
+        const ytDuration = parseDuration(item.contentDetails.duration);
+        if (!isValidDuration(ytDuration)) continue;
+
+        const durationDiff = Math.abs(ytDuration - duration);
+        const isGoodMatch = durationDiff <= 20;
+        const isAcceptable = durationDiff <= 60;
+
+        if ((isGoodMatch || isAcceptable) && (!bestMatch || durationDiff < bestMatch.diff)) {
+          bestMatch = {
+            videoId: item.id,
+            title: item.snippet.title,
+            duration: ytDuration,
+            diff: durationDiff,
+          };
+        }
+      }
+
+      if (bestMatch) {
+        logSearch('youtube-api-best', {
+          videoId: bestMatch.videoId,
+          title: bestMatch.title,
+          duration: bestMatch.duration,
+          targetDuration: duration,
+          diff: bestMatch.diff,
+          query,
+        });
+
         setCachedVideoId(title, artist, duration, {
-          videoId: result.videoId,
-          title: result.title,
-          duration: result.duration,
+          videoId: bestMatch.videoId,
+          title: bestMatch.title,
+          duration: bestMatch.duration,
           timestamp: Date.now(),
         });
-        return result;
+
+        return { videoId: bestMatch.videoId, title: bestMatch.title, duration: bestMatch.duration };
       }
-    }
 
-    const firstValid = detailsResponse.items.find(item => isValidDuration(parseDuration(item.contentDetails.duration)));
-    if (firstValid) {
-      const result = {
-        videoId: firstValid.id,
-        title: firstValid.snippet.title,
-        duration: parseDuration(firstValid.contentDetails.duration),
-      };
-      // Guardar en caché
-      setCachedVideoId(title, artist, duration, {
-        videoId: result.videoId,
-        title: result.title,
-        duration: result.duration,
-        timestamp: Date.now(),
-      });
-      return result;
+      logSearch('youtube-api-no-match', { query, targetDuration: duration });
+    } catch (error) {
+      logSearch('youtube-api-query-error', { query, error: error instanceof Error ? error.message : 'unknown' });
+      continue;
     }
-
-    return null;
-  } catch {
-    return null;
   }
+
+  logSearch('youtube-api-no-match-all', { title, artist, duration });
+  return null;
 }
 
 /**
- * Busca videoId combinando ambos métodos: primero yt-search (sin API key),
- * luego YouTube Data API como fallback.
+ * Busca videoId en Piped/Invidious (instancias públicas, sin API key).
+ * Fallback adicional cuando yt-search y YouTube Data API fallan.
+ */
+async function searchYouTubeViaPiped(
+  title: string,
+  artist: string,
+  duration: number
+): Promise<{ videoId: string; title: string; duration: number } | null> {
+  const queries = buildSearchQueries(title, artist).slice(0, 3);
+  logSearch('piped-start', { title, artist, duration, queriesCount: queries.length });
+
+  const allInstances = [...PIPED_INSTANCES, ...INVIDIOUS_INSTANCES];
+
+  for (const instance of allInstances) {
+    for (const query of queries) {
+      try {
+        const searchUrl = new URL(`${instance}/api/v1/search`);
+        searchUrl.searchParams.set('q', query);
+        searchUrl.searchParams.set('filter', 'songs');
+
+        const response = await fetch(searchUrl.toString(), {
+          signal: AbortSignal.timeout(10000),
+          headers: { 'Accept': 'application/json' },
+        });
+
+        if (!response.ok) {
+          logSearch('piped-http-error', { instance, query, status: response.status });
+          continue;
+        }
+
+        const data = await response.json();
+        const items = data?.items || data?.results || [];
+
+        if (!items.length) {
+          logSearch('piped-empty', { instance, query });
+          continue;
+        }
+
+        logSearch('piped-results', { instance, query, count: items.length });
+
+        let bestMatch: { videoId: string; title: string; duration: number; diff: number } | null = null;
+
+        for (const item of items.slice(0, 10)) {
+          const videoId = item.url?.split('v=')[1]?.split('&')[0] || item.id || item.videoId;
+          const itemTitle = item.title || item.name;
+          const itemDuration = item.duration || item.lengthSeconds;
+
+          if (!videoId || !itemTitle || !itemDuration) continue;
+
+          const ytDuration = typeof itemDuration === 'number' ? itemDuration : parseYtSearchDuration(String(itemDuration));
+          if (!isValidDuration(ytDuration)) continue;
+
+          const durationDiff = Math.abs(ytDuration - duration);
+          const isGoodMatch = durationDiff <= 20;
+          const isAcceptable = durationDiff <= 60;
+
+          if ((isGoodMatch || isAcceptable) && (!bestMatch || durationDiff < bestMatch.diff)) {
+            bestMatch = {
+              videoId,
+              title: itemTitle,
+              duration: ytDuration,
+              diff: durationDiff,
+            };
+          }
+        }
+
+        if (bestMatch) {
+          logSearch('piped-best', {
+            instance,
+            videoId: bestMatch.videoId,
+            title: bestMatch.title,
+            duration: bestMatch.duration,
+            targetDuration: duration,
+            diff: bestMatch.diff,
+            query,
+          });
+
+          setCachedVideoId(title, artist, duration, {
+            videoId: bestMatch.videoId,
+            title: bestMatch.title,
+            duration: bestMatch.duration,
+            timestamp: Date.now(),
+          });
+
+          return { videoId: bestMatch.videoId, title: bestMatch.title, duration: bestMatch.duration };
+        }
+
+        logSearch('piped-no-match', { instance, query, targetDuration: duration });
+      } catch (error) {
+        logSearch('piped-error', { instance, query, error: error instanceof Error ? error.message : 'unknown' });
+        continue;
+      }
+    }
+  }
+
+  logSearch('piped-all-failed', { title, artist, duration });
+  return null;
+}
+
+/**
+ * Busca videoId combinando múltiples métodos:
+ * 1. yt-search (sin API key, múltiples queries)
+ * 2. YouTube Data API (con API key, detecta quotaExceeded)
+ * 3. Piped/Invidious (instancias públicas, sin API key)
  */
 async function searchYouTubeForTrack(
   title: string,
   artist: string,
   duration: number
 ): Promise<{ videoId: string; title: string; duration: number } | null> {
-  // Primero intentar sin API key (método principal)
-  const result = await searchYouTubeForTrackNoApiKey(title, artist, duration);
-  if (result) return result;
+  logSearch('combined-start', { title, artist, duration });
 
-  // Fallback: YouTube Data API
-  return searchYouTubeForTrackWithApiKey(title, artist, duration);
+  // 1. yt-search (método principal)
+  const ytSearchResult = await searchYouTubeForTrackNoApiKey(title, artist, duration);
+  if (ytSearchResult) {
+    logSearch('combined-success', { method: 'yt-search', videoId: ytSearchResult.videoId });
+    return ytSearchResult;
+  }
+
+  // 2. YouTube Data API (fallback)
+  const apiResult = await searchYouTubeForTrackWithApiKey(title, artist, duration);
+  if (apiResult?.videoId) {
+    logSearch('combined-success', { method: 'youtube-api', videoId: apiResult.videoId });
+    return { videoId: apiResult.videoId, title: apiResult.title, duration: apiResult.duration };
+  }
+
+  // Si YouTube API falló por quotaExceeded, intentar Piped/Invidious
+  if (apiResult?.quotaExceeded) {
+    logSearch('combined-quota-exceeded', { title, artist, duration });
+    const pipedResult = await searchYouTubeViaPiped(title, artist, duration);
+    if (pipedResult) {
+      logSearch('combined-success', { method: 'piped', videoId: pipedResult.videoId });
+      return pipedResult;
+    }
+  }
+
+  // 3. Piped/Invidious como último recurso (incluso sin quotaExceeded)
+  const pipedResult = await searchYouTubeViaPiped(title, artist, duration);
+  if (pipedResult) {
+    logSearch('combined-success', { method: 'piped', videoId: pipedResult.videoId });
+    return pipedResult;
+  }
+
+  logSearch('combined-all-failed', { title, artist, duration });
+  return null;
 }
 
 interface YouTubeAudioResult {
