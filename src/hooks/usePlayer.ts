@@ -236,9 +236,13 @@ export function usePlayer() {
 
     setState((prev) => ({ ...prev, loading: true, error: null, currentIndex: index }));
 
+    // Usar Range: bytes=0-0 en lugar de HEAD - más compatible con googlevideo.com
     try {
-      const response = await fetch(finalProxyUrl, { method: 'HEAD' });
-      if (!response.ok) {
+      const response = await fetch(finalProxyUrl, {
+        method: 'GET',
+        headers: { 'Range': 'bytes=0-0' },
+      });
+      if (!response.ok && response.status !== 206) {
         throw new Error(`Origen: ${response.status}`);
       }
     } catch (err) {
@@ -348,20 +352,24 @@ export function usePlayer() {
 
     setState((prev) => ({ ...prev, loading: true, error: null, queue: [], currentIndex: -1 }));
 
+    // Usar Range: bytes=0-0 en lugar de HEAD - más compatible con googlevideo.com
     try {
-      const response = await fetch(proxyUrl, { method: 'HEAD' });
-      if (!response.ok) {
+      const response = await fetch(proxyUrl, {
+        method: 'GET',
+        headers: { 'Range': 'bytes=0-0' },
+      });
+      if (!response.ok && response.status !== 206) {
         throw new Error(`Origen: ${response.status}`);
       }
     } catch (err) {
-      const msg = 'No se pudo iniciar la reproducción: falló la verificación del stream (HEAD request)';
+      const msg = 'No se pudo iniciar la reproducción: falló la verificación del stream';
       setState((prev) => ({ ...prev, loading: false, error: msg }));
       emitDiagnostic({
         action: 'Reproducir',
         trackId,
-        step: 'proxy HEAD request',
+        step: 'proxy Range request',
         message: msg,
-        details: `Paso: proxy HEAD request\nStatus/Error: ${err instanceof Error ? err.message : 'Error de red'}\naudio.readyState: ${audio.readyState}\nproxyUrl: ${proxyUrl}`,
+        details: `Paso: proxy Range request\nStatus/Error: ${err instanceof Error ? err.message : 'Error de red'}\naudio.readyState: ${audio.readyState}\nproxyUrl: ${proxyUrl}`,
         level: 'error',
       });
       return;

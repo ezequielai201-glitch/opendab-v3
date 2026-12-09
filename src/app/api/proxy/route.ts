@@ -144,9 +144,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   const rangeHeader = request.headers.get('range');
+  const method = request.method; // Preservar HEAD/GET original
   const headers: HeadersInit = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'identity', // Evita compresión que rompe streams
+    'Referer': 'https://www.youtube.com/',
+    'Origin': 'https://www.youtube.com',
+    'Sec-Fetch-Dest': 'audio',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'cross-site',
   };
 
   if (rangeHeader) {
@@ -155,6 +163,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   try {
     const response = await fetch(targetUrl.toString(), {
+      method, // Reenviar HEAD o GET original
       headers,
       redirect: 'follow',
     });
