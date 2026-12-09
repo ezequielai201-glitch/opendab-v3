@@ -1,49 +1,21 @@
-import { searchYouTube } from './youtube';
-import { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid, resolveYouTubeTrack } from './deezer';
+import { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid } from './deezer';
 import type { Source, Track, SearchResponse, ResolveAudioResponse } from '../../types/media';
 
 export async function searchAll(query: string, limit = 20): Promise<SearchResponse> {
-  const results = await Promise.allSettled([
-    searchYouTube(query, limit),
-    searchDeezer(query, limit),
-  ]);
-
-  const allTracks: Track[] = [];
-  const allWarnings: string[] = [];
-
-  for (const result of results) {
-    if (result.status === 'fulfilled') {
-      allTracks.push(...result.value.tracks);
-      if (result.value.warnings) allWarnings.push(...result.value.warnings);
-    } else {
-      allWarnings.push(`Provider error: ${result.reason instanceof Error ? result.reason.message : 'Unknown error'}`);
-    }
-  }
-
-  const seen = new Set<string>();
-  const deduplicated = allTracks.filter((track) => {
-    const key = `${track.source}:${track.sourceId}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
+  const result = await searchDeezer(query, limit);
   return {
-    tracks: deduplicated.slice(0, limit),
-    warnings: allWarnings.length > 0 ? allWarnings : undefined,
+    tracks: result.tracks.slice(0, limit),
+    warnings: result.warnings,
   };
 }
 
-export async function resolveAudio(source: Source, sourceId: string): Promise<ResolveAudioResponse> {
+export async function resolveAudio(source: Source, sourceId: string, forDownload?: boolean): Promise<ResolveAudioResponse> {
   switch (source) {
     case 'deezer':
-      return resolveDeezerTrackHybrid(sourceId);
-    case 'youtube':
-      return resolveYouTubeTrack(sourceId);
+      return resolveDeezerTrackHybrid(sourceId, forDownload);
     default:
       return { ok: false, error: `Fuente no soportada: ${source}`, code: 'INVALID_SOURCE' };
   }
 }
 
-export { searchYouTube } from './youtube';
-export { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid, resolveYouTubeTrack } from './deezer';
+export { searchDeezer, resolveDeezerTrack, resolveDeezerTrackHybrid } from './deezer';

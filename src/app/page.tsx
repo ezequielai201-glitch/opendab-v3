@@ -4,7 +4,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useSearch } from '@/hooks/useSearch';
 import { usePlayer } from '@/hooks/usePlayer';
 import { useDiagnostic } from '@/components';
-import type { Track, SearchSource, ResolveAudioResponse } from '@/types/media';
+import type { Track, ResolveAudioResponse } from '@/types/media';
 import {
   Header,
   SearchSection,
@@ -35,7 +35,6 @@ interface Album {
 
 export default function Home() {
   const [query, setQuery] = useState('');
-  const [source, setSource] = useState<SearchSource>('all');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [downloadStates, setDownloadStates] = useState<Map<string, { loading: boolean; error?: string }>>(new Map());
 
@@ -107,14 +106,14 @@ export default function Home() {
         addToast({
           level: 'warning',
           action: 'Buscar',
-          source: source,
+          source: 'deezer',
           message: w,
-          details: `Fuente: ${source}\nConsulta: "${debouncedQuery}"\nTimestamp: ${new Date().toISOString()}`,
+          details: `Fuente: deezer\nConsulta: "${debouncedQuery}"\nTimestamp: ${new Date().toISOString()}`,
           dismissible: true,
         });
       });
     }
-  }, [warnings, source, debouncedQuery, addToast]);
+  }, [warnings, debouncedQuery, addToast]);
 
   // Show search errors as diagnostic toasts
   useEffect(() => {
@@ -122,13 +121,13 @@ export default function Home() {
       addToast({
         level: 'error',
         action: 'Buscar',
-        source: source,
+        source: 'deezer',
         message: searchError,
-        details: `Fuente: ${source}\nConsulta: "${debouncedQuery}"\nTimestamp: ${new Date().toISOString()}`,
+        details: `Fuente: deezer\nConsulta: "${debouncedQuery}"\nTimestamp: ${new Date().toISOString()}`,
         dismissible: true,
       });
     }
-  }, [searchError, source, debouncedQuery, addToast]);
+  }, [searchError, debouncedQuery, addToast]);
 
   const handleQueryChange = useCallback((value: string) => {
     setQuery(value);
@@ -137,27 +136,20 @@ export default function Home() {
       const trimmed = value.trim();
       setDebouncedQuery(trimmed);
       if (trimmed) {
-        search(trimmed, source);
+        search(trimmed);
       } else {
         clearSearch();
       }
     }, 300);
-  }, [source, search, clearSearch]);
+  }, [search, clearSearch]);
 
   const handleSearchSubmit = useCallback((value: string) => {
     const trimmed = value.trim();
     if (trimmed) {
       setDebouncedQuery(trimmed);
-      search(trimmed, source);
+      search(trimmed);
     }
-  }, [source, search]);
-
-  const handleSourceChange = useCallback((newSource: SearchSource) => {
-    setSource(newSource);
-    if (debouncedQuery) {
-      search(debouncedQuery, newSource);
-    }
-  }, [debouncedQuery, search]);
+  }, [search]);
 
   const handleErrorDismiss = useCallback(() => {
     // Error will be cleared on next search or manually
@@ -241,7 +233,7 @@ export default function Home() {
       const response = await fetch('/api/resolve-audio', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trackId }),
+        body: JSON.stringify({ trackId, forDownload: true }),
       });
 
       const data: ResolveAudioResponse = await response.json();
@@ -272,6 +264,38 @@ export default function Home() {
         });
         setPlayerError(errorMsg);
         return;
+      }
+
+      // Verificar que no sea una URL de preview (cdnt-preview.dzcdn.net)
+      try {
+        const url = new URL(data.streamUrl);
+        if (url.hostname.includes('cdnt-preview.dzcdn.net') || url.hostname.includes('preview.deezer.com')) {
+          const errorMsg = 'No se puede descargar: la URL resuelta es un preview de 30s, no el audio completo';
+          setDownloadStates(prev => {
+            const next = new Map(prev);
+            next.set(trackId, { loading: false, error: errorMsg });
+            return next;
+          });
+          addToast({
+            level: 'error',
+            action: 'Descargar',
+            trackTitle: track.title,
+            source: track.source,
+            message: errorMsg,
+            details: [
+              `Pista: ${track.title} - ${track.artist}`,
+              `ID: ${track.id}`,
+              `Fuente: ${track.source}`,
+              `URL detectada como preview: ${data.streamUrl}`,
+              `Timestamp: ${new Date().toISOString()}`,
+            ].join('\n'),
+            dismissible: true,
+          });
+          setPlayerError(errorMsg);
+          return;
+        }
+      } catch {
+        // URL parsing failed, continue anyway
       }
 
       const filename = `${track.artist} - ${track.title}.mp3`.replace(/[/\\?%*:|"<>]/g, '_');
@@ -422,8 +446,6 @@ export default function Home() {
           query={query}
           onQueryChange={handleQueryChange}
           onSearch={handleSearchSubmit}
-          source={source}
-          onSourceChange={handleSourceChange}
           warnings={warnings}
           error={searchError}
           loading={searchLoading}

@@ -4,6 +4,7 @@ import type { ResolveAudioResponse } from '@/types/media';
 
 interface ResolveRequest {
   trackId: string;
+  forDownload?: boolean;
 }
 
 function parseTrackId(trackId: string): { source: 'youtube' | 'deezer'; sourceId: string } | null {
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ResolveAu
     );
   }
 
-  const { trackId } = body;
+  const { trackId, forDownload } = body;
 
   if (!trackId || typeof trackId !== 'string') {
     return NextResponse.json(
@@ -46,7 +47,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ResolveAu
     );
   }
 
-  const result = await resolveAudio(parsed.source, parsed.sourceId);
+  const result = await resolveAudio(parsed.source, parsed.sourceId, forDownload);
 
   return NextResponse.json(result, {
     headers: {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { SearchResponse, Track, SearchSource } from '@/types/media';
+import type { SearchResponse, Track } from '@/types/media';
 
 interface UseSearchState {
   tracks: Track[];
@@ -20,7 +20,7 @@ export function useSearch() {
   const abortRef = useRef<AbortController | null>(null);
   const queryRef = useRef<string>('');
 
-  const search = useCallback(async (query: string, source: SearchSource = 'all') => {
+  const search = useCallback(async (query: string) => {
     queryRef.current = query.trim();
     if (!queryRef.current) {
       setState({ tracks: [], warnings: [], loading: false, error: null });
@@ -34,7 +34,7 @@ export function useSearch() {
     setState((prev) => ({ ...prev, loading: true, error: null }));
 
     try {
-      const params = new URLSearchParams({ q: queryRef.current, source });
+      const params = new URLSearchParams({ q: queryRef.current });
       const response = await fetch(`/api/search?${params.toString()}`, {
         signal: controller.signal,
       });

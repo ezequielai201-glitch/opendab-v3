@@ -9,6 +9,37 @@ const YOUTUBE_DOWNLOADER_URL = process.env.RAPIDAPI_VIDEO_ENDPOINT || 'https://y
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_URL).host;
 
+// Caché en memoria para mapeo track -> videoId (TTL 24 horas)
+interface VideoIdCacheEntry {
+  videoId: string;
+  title: string;
+  duration: number;
+  timestamp: number;
+}
+
+const VIDEO_ID_CACHE = new Map<string, VideoIdCacheEntry>();
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+
+function getCacheKey(title: string, artist: string, duration: number): string {
+  return `${title}|${artist}|${duration}`.toLowerCase().trim();
+}
+
+function getCachedVideoId(title: string, artist: string, duration: number): VideoIdCacheEntry | null {
+  const key = getCacheKey(title, artist, duration);
+  const entry = VIDEO_ID_CACHE.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.timestamp > CACHE_TTL_MS) {
+    VIDEO_ID_CACHE.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedVideoId(title: string, artist: string, duration: number, entry: VideoIdCacheEntry): void {
+  const key = getCacheKey(title, artist, duration);
+  VIDEO_ID_CACHE.set(key, { ...entry, timestamp: Date.now() });
+}
+
 // Códigos de error estandarizados (basados en mp3-downloader-v2)
 type DownloaderErrorCode =
   | 'INVALID_URL'
@@ -140,12 +171,116 @@ function parseDuration(isoDuration: string): number {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+function parseYtSearchDuration(duration: { seconds: number; timestamp: string } | string): number {
+  // yt-search devuelve duración como objeto { seconds, timestamp } o string "4:23"
+  if (typeof duration === 'string') {
+    const parts = duration.split(':').map(Number);
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  }
+  // Objeto { seconds, timestamp }
+  return duration.seconds || 0;
+}
+
 function isValidDuration(seconds: number): boolean {
   return seconds >= 30 && seconds <= 7200;
 }
 
-async function searchYouTubeForTrack(title: string, artist: string, duration: number): Promise<{ videoId: string; title: string; duration: number } | null> {
+/**
+ * Busca videoId en YouTube usando yt-search (sin API key) como método principal.
+ * Devuelve el video que mejor coincida por título, artista y duración.
+ */
+async function searchYouTubeForTrackNoApiKey(
+  title: string,
+  artist: string,
+  duration: number
+): Promise<{ videoId: string; title: string; duration: number } | null> {
+  // Verificar caché primero
+  const cached = getCachedVideoId(title, artist, duration);
+  if (cached) {
+    return { videoId: cached.videoId, title: cached.title, duration: cached.duration };
+  }
+
+  try {
+    // Importación dinámica para evitar problemas de ESM/CommonJS
+    const { default: ytSearch } = await import('yt-search');
+
+    const query = `${title} ${artist} official audio`;
+    const results = await ytSearch({ query, maxResults: 10 });
+
+    if (!results?.videos?.length) return null;
+
+    // Buscar la mejor coincidencia por duración (diferencia <= 30s)
+    let bestMatch: { videoId: string; title: string; duration: number } | null = null;
+    let bestDiff = Infinity;
+
+    for (const video of results.videos) {
+      if (!video.videoId || !video.duration) continue;
+
+      const ytDuration = parseYtSearchDuration(video.duration);
+      if (!isValidDuration(ytDuration)) continue;
+
+      const durationDiff = Math.abs(ytDuration - duration);
+      if (durationDiff <= 30 && durationDiff < bestDiff) {
+        bestDiff = durationDiff;
+        bestMatch = {
+          videoId: video.videoId,
+          title: video.title,
+          duration: ytDuration,
+        };
+      }
+    }
+
+    // Si no hay coincidencia por duración, tomar el primer resultado válido
+    if (!bestMatch) {
+      for (const video of results.videos) {
+        if (!video.videoId || !video.duration) continue;
+        const ytDuration = parseYtSearchDuration(video.duration);
+        if (isValidDuration(ytDuration)) {
+          bestMatch = {
+            videoId: video.videoId,
+            title: video.title,
+            duration: ytDuration,
+          };
+          break;
+        }
+      }
+    }
+
+    if (bestMatch) {
+      // Guardar en caché
+      setCachedVideoId(title, artist, duration, {
+        videoId: bestMatch.videoId,
+        title: bestMatch.title,
+        duration: bestMatch.duration,
+        timestamp: Date.now(),
+      });
+    }
+
+    return bestMatch;
+  } catch (error) {
+    // Silenciar errores, se usará fallback
+    return null;
+  }
+}
+
+/**
+ * Busca videoId en YouTube usando YouTube Data API (requiere YOUTUBE_API_KEY).
+ * Método fallback cuando yt-search falla.
+ */
+async function searchYouTubeForTrackWithApiKey(
+  title: string,
+  artist: string,
+  duration: number
+): Promise<{ videoId: string; title: string; duration: number } | null> {
   if (!YOUTUBE_API_KEY) return null;
+
+  // Verificar caché primero
+  const cached = getCachedVideoId(title, artist, duration);
+  if (cached) {
+    return { videoId: cached.videoId, title: cached.title, duration: cached.duration };
+  }
 
   try {
     const query = `${title} ${artist} official audio`;
@@ -181,27 +316,60 @@ async function searchYouTubeForTrack(title: string, artist: string, duration: nu
 
       const durationDiff = Math.abs(ytDuration - duration);
       if (durationDiff <= 30) {
-        return {
+        const result = {
           videoId: item.id,
           title: item.snippet.title,
           duration: ytDuration,
         };
+        // Guardar en caché
+        setCachedVideoId(title, artist, duration, {
+          videoId: result.videoId,
+          title: result.title,
+          duration: result.duration,
+          timestamp: Date.now(),
+        });
+        return result;
       }
     }
 
     const firstValid = detailsResponse.items.find(item => isValidDuration(parseDuration(item.contentDetails.duration)));
     if (firstValid) {
-      return {
+      const result = {
         videoId: firstValid.id,
         title: firstValid.snippet.title,
         duration: parseDuration(firstValid.contentDetails.duration),
       };
+      // Guardar en caché
+      setCachedVideoId(title, artist, duration, {
+        videoId: result.videoId,
+        title: result.title,
+        duration: result.duration,
+        timestamp: Date.now(),
+      });
+      return result;
     }
 
     return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Busca videoId combinando ambos métodos: primero yt-search (sin API key),
+ * luego YouTube Data API como fallback.
+ */
+async function searchYouTubeForTrack(
+  title: string,
+  artist: string,
+  duration: number
+): Promise<{ videoId: string; title: string; duration: number } | null> {
+  // Primero intentar sin API key (método principal)
+  const result = await searchYouTubeForTrackNoApiKey(title, artist, duration);
+  if (result) return result;
+
+  // Fallback: YouTube Data API
+  return searchYouTubeForTrackWithApiKey(title, artist, duration);
 }
 
 interface YouTubeAudioResult {
@@ -529,7 +697,7 @@ export async function resolveDeezerTrack(sourceId: string): Promise<ResolveAudio
   }
 }
 
-export async function resolveDeezerTrackHybrid(sourceId: string): Promise<ResolveAudioResponse> {
+export async function resolveDeezerTrackHybrid(sourceId: string, forDownload?: boolean): Promise<ResolveAudioResponse> {
   const warnings: string[] = [];
 
   try {
@@ -551,7 +719,9 @@ export async function resolveDeezerTrackHybrid(sourceId: string): Promise<Resolv
       return { ok: false, error: 'Preview no disponible', code: 'NO_PREVIEW' };
     }
 
-    if (YOUTUBE_API_KEY && RAPIDAPI_KEY) {
+    // Intentar obtener audio completo via YouTube (requiere RAPIDAPI_KEY para el downloader)
+    if (RAPIDAPI_KEY) {
+      // Usar búsqueda híbrida: yt-search (sin API key) como principal, YouTube API como fallback
       const ytMatch = await searchYouTubeForTrack(title, artist.name, duration);
       if (ytMatch) {
         const ytAudio = await resolveYouTubeAudio(ytMatch.videoId);
@@ -568,13 +738,25 @@ export async function resolveDeezerTrackHybrid(sourceId: string): Promise<Resolv
         const downloaderError = ytAudio?.error || 'Error desconocido del downloader';
         warnings.push(`YouTube video encontrado pero no se pudo obtener audio completo: ${downloaderError}`);
       } else {
-        warnings.push('No se encontró video de YouTube coincidente');
+        warnings.push('No se encontró video de YouTube coincidente (ni con yt-search ni con YouTube API)');
       }
     } else {
-      if (!YOUTUBE_API_KEY) warnings.push('YOUTUBE_API_KEY no configurada');
-      if (!RAPIDAPI_KEY) warnings.push('RAPIDAPI_KEY no configurada (necesaria para YouTube downloader)');
+      warnings.push('RAPIDAPI_KEY no configurada (necesaria para YouTube downloader)');
     }
 
+    // Si estamos en modo descarga, NO usar preview - devolver error claro
+    if (forDownload) {
+      const errorMsg = warnings.length > 0
+        ? `No se puede descargar: audio completo no disponible. ${warnings.join(' ')}`
+        : 'No se puede descargar: audio completo no disponible y RAPIDAPI_KEY no configurada';
+      return {
+        ok: false,
+        error: errorMsg,
+        code: 'FULL_AUDIO_UNAVAILABLE',
+      };
+    }
+
+    // Para reproducción: usar preview como fallback
     return {
       ok: true,
       streamUrl: preview,
