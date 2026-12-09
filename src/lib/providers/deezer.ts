@@ -136,7 +136,8 @@ type DownloaderErrorCode =
   | 'ALL_FAILED'
   | 'RAPIDAPI_ALL_FAILED'
   | `HTTP_${number}`
-  | 'PIPED_STREAM_FAILED';
+  | 'PIPED_STREAM_FAILED'
+  | 'INTERNAL_ERROR';
 
 interface DownloaderError {
   code: DownloaderErrorCode;
@@ -740,42 +741,48 @@ async function searchYouTubeForTrack(
 ): Promise<{ videoId: string; title: string; duration: number } | null> {
   logSearch('combined-start', { title, artist, duration });
 
-  // 1. yt-search (método principal)
-  const ytSearchResult = await searchYouTubeForTrackNoApiKey(title, artist, duration);
-  if (ytSearchResult) {
-    logSearch('combined-success', { method: 'yt-search', videoId: ytSearchResult.videoId });
-    return ytSearchResult;
+  try {
+    // 1. yt-search (método principal)
+    const ytSearchResult = await searchYouTubeForTrackNoApiKey(title, artist, duration);
+    if (ytSearchResult) {
+      logSearch('combined-success', { method: 'yt-search', videoId: ytSearchResult.videoId });
+      return ytSearchResult;
+    }
+
+    // 2. YouTube Data API (fallback)
+    const apiResult = await searchYouTubeForTrackWithApiKey(title, artist, duration);
+    if (apiResult?.videoId) {
+      logSearch('combined-success', { method: 'youtube-api', videoId: apiResult.videoId });
+      return { videoId: apiResult.videoId, title: apiResult.title, duration: apiResult.duration };
+    }
+
+    // Log del error de YouTube API para diagnóstico
+    const apiError = apiResult?.error || 'unknown';
+    const apiQuotaExceeded = apiResult?.quotaExceeded || false;
+    logSearch('youtube-api-failed', { title, artist, duration, error: apiError, quotaExceeded: apiQuotaExceeded });
+
+    // 3. RapidAPI Search (si disponible) - ANTES de Piped/Invidious
+    const rapidApiResult = await searchYouTubeViaRapidAPI(title, artist, duration);
+    if (rapidApiResult) {
+      logSearch('combined-success', { method: 'rapidapi-search', videoId: rapidApiResult.videoId });
+      return rapidApiResult;
+    }
+
+    // 4. Piped/Invidious (siempre se intenta si las anteriores fallan, no solo en quotaExceeded)
+    logSearch('combined-fallback-piped', { title, artist, duration, reason: apiQuotaExceeded ? 'quota_exceeded' : apiError });
+    const pipedResult = await searchYouTubeViaPiped(title, artist, duration);
+    if (pipedResult) {
+      logSearch('combined-success', { method: 'piped', videoId: pipedResult.videoId });
+      return pipedResult;
+    }
+
+    logSearch('combined-all-failed', { title, artist, duration, lastApiError: apiError, quotaExceeded: apiQuotaExceeded });
+    return null;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Error desconocido';
+    console.error('[searchYouTubeForTrack] Error inesperado:', { title, artist, duration, error: msg, stack: error instanceof Error ? error.stack : undefined });
+    return null;
   }
-
-  // 2. YouTube Data API (fallback)
-  const apiResult = await searchYouTubeForTrackWithApiKey(title, artist, duration);
-  if (apiResult?.videoId) {
-    logSearch('combined-success', { method: 'youtube-api', videoId: apiResult.videoId });
-    return { videoId: apiResult.videoId, title: apiResult.title, duration: apiResult.duration };
-  }
-
-  // Log del error de YouTube API para diagnóstico
-  const apiError = apiResult?.error || 'unknown';
-  const apiQuotaExceeded = apiResult?.quotaExceeded || false;
-  logSearch('youtube-api-failed', { title, artist, duration, error: apiError, quotaExceeded: apiQuotaExceeded });
-
-  // 3. RapidAPI Search (si disponible) - ANTES de Piped/Invidious
-  const rapidApiResult = await searchYouTubeViaRapidAPI(title, artist, duration);
-  if (rapidApiResult) {
-    logSearch('combined-success', { method: 'rapidapi-search', videoId: rapidApiResult.videoId });
-    return rapidApiResult;
-  }
-
-  // 4. Piped/Invidious (siempre se intenta si las anteriores fallan, no solo en quotaExceeded)
-  logSearch('combined-fallback-piped', { title, artist, duration, reason: apiQuotaExceeded ? 'quota_exceeded' : apiError });
-  const pipedResult = await searchYouTubeViaPiped(title, artist, duration);
-  if (pipedResult) {
-    logSearch('combined-success', { method: 'piped', videoId: pipedResult.videoId });
-    return pipedResult;
-  }
-
-  logSearch('combined-all-failed', { title, artist, duration, lastApiError: apiError, quotaExceeded: apiQuotaExceeded });
-  return null;
 }
 
 interface YouTubeAudioResult {
@@ -887,38 +894,44 @@ function extractStreamUrl(data: unknown): { url: string | null; quality?: string
 }
 
 async function resolveYouTubeAudio(videoId: string): Promise<YouTubeAudioResult> {
-  // === INTENTO 1: RapidAPI (youtube-video-downloader-and-stream-api) ===
-  if (RAPIDAPI_KEY) {
-    const rapidApiResult = await resolveYouTubeAudioViaRapidAPI(videoId);
-    if (rapidApiResult.streamUrl) {
-      return rapidApiResult;
-    }
-    // Si RapidAPI falla, guardar el error para incluirlo en el mensaje final
-    const rapidApiError = rapidApiResult.error;
-    const rapidApiStatus = rapidApiResult.errorCode;
+  try {
+    // === INTENTO 1: RapidAPI (youtube-video-downloader-and-stream-api) ===
+    if (RAPIDAPI_KEY) {
+      const rapidApiResult = await resolveYouTubeAudioViaRapidAPI(videoId);
+      if (rapidApiResult.streamUrl) {
+        return rapidApiResult;
+      }
+      // Si RapidAPI falla, guardar el error para incluirlo en el mensaje final
+      const rapidApiError = rapidApiResult.error;
+      const rapidApiStatus = rapidApiResult.errorCode;
 
-    logSearch('rapidapi-failed', { videoId, error: rapidApiError, errorCode: rapidApiStatus });
+      logSearch('rapidapi-failed', { videoId, error: rapidApiError, errorCode: rapidApiStatus });
 
-    // === INTENTO 2: Piped/Invidious fallback (streams directos) ===
-    const pipedResult = await resolveYouTubeAudioViaPiped(videoId);
-    if (pipedResult.streamUrl) {
-      logSearch('piped-stream-success', { videoId, method: 'piped-stream' });
-      return { ...pipedResult, warning: `RapidAPI falló (${rapidApiStatus || 'error'}), usando stream de Piped/Invidious` };
-    }
+      // === INTENTO 2: Piped/Invidious fallback (streams directos) ===
+      const pipedResult = await resolveYouTubeAudioViaPiped(videoId);
+      if (pipedResult.streamUrl) {
+        logSearch('piped-stream-success', { videoId, method: 'piped-stream' });
+        return { ...pipedResult, warning: `RapidAPI falló (${rapidApiStatus || 'error'}), usando stream de Piped/Invidious` };
+      }
 
-    // Si ambos fallan, devolver error combinado con código HTTP de RapidAPI
-    const combinedError = rapidApiError
-      ? `RapidAPI: ${rapidApiError}${rapidApiStatus ? ` (HTTP ${rapidApiStatus})` : ''}. Piped/Invidious: no se pudo obtener stream directo.`
-      : 'RAPIDAPI_KEY no configurada y Piped/Invidious falló';
-    return { streamUrl: null, error: combinedError, errorCode: rapidApiStatus || 'ALL_FAILED' };
-  } else {
-    // Sin RAPIDAPI_KEY: ir directo a Piped/Invidious
-    logSearch('rapidapi-skipped', { videoId, reason: 'no-api-key' });
-    const pipedResult = await resolveYouTubeAudioViaPiped(videoId);
-    if (pipedResult.streamUrl) {
-      return pipedResult;
+      // Si ambos fallan, devolver error combinado con código HTTP de RapidAPI
+      const combinedError = rapidApiError
+        ? `RapidAPI: ${rapidApiError}${rapidApiStatus ? ` (HTTP ${rapidApiStatus})` : ''}. Piped/Invidious: no se pudo obtener stream directo.`
+        : 'RAPIDAPI_KEY no configurada y Piped/Invidious falló';
+      return { streamUrl: null, error: combinedError, errorCode: rapidApiStatus || 'ALL_FAILED' };
+    } else {
+      // Sin RAPIDAPI_KEY: ir directo a Piped/Invidious
+      logSearch('rapidapi-skipped', { videoId, reason: 'no-api-key' });
+      const pipedResult = await resolveYouTubeAudioViaPiped(videoId);
+      if (pipedResult.streamUrl) {
+        return pipedResult;
+      }
+      return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada y Piped/Invidious no devolvió stream válido', errorCode: 'MISSING_API_KEY' };
     }
-    return { streamUrl: null, error: 'RAPIDAPI_KEY no configurada y Piped/Invidious no devolvió stream válido', errorCode: 'MISSING_API_KEY' };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Error desconocido';
+    console.error('[resolveYouTubeAudio] Error inesperado:', { videoId, error: msg, stack: error instanceof Error ? error.stack : undefined });
+    return { streamUrl: null, error: `Error interno: ${msg}`, errorCode: 'INTERNAL_ERROR' };
   }
 }
 
@@ -1254,7 +1267,22 @@ export async function resolveDeezerTrackHybrid(sourceId: string, forDownload?: b
       return { ok: false, error: trackResponse.error.message, code: 'TRACK_NOT_FOUND' };
     }
 
-    const { title, artist, duration, preview } = trackResponse;
+    // Validar estructura de respuesta Deezer
+    const title = trackResponse?.title;
+    const artist = trackResponse?.artist;
+    const duration = trackResponse?.duration;
+    const preview = trackResponse?.preview;
+
+    if (!title || !artist || typeof duration !== 'number') {
+      console.error('[resolveDeezerTrackHybrid] Respuesta Deezer inválida:', { trackResponse });
+      return { ok: false, error: 'Respuesta de Deezer incompleta', code: 'INVALID_DEEZER_RESPONSE' };
+    }
+
+    const artistName = artist?.name;
+    if (!artistName) {
+      console.error('[resolveDeezerTrackHybrid] Artista sin nombre:', { artist });
+      return { ok: false, error: 'Datos de artista incompletos', code: 'INVALID_ARTIST_DATA' };
+    }
 
     if (!preview) {
       return { ok: false, error: 'Preview no disponible', code: 'NO_PREVIEW' };
@@ -1262,24 +1290,31 @@ export async function resolveDeezerTrackHybrid(sourceId: string, forDownload?: b
 
     // Intentar obtener audio completo via YouTube (requiere RAPIDAPI_KEY para el downloader)
     if (RAPIDAPI_KEY) {
-      // Usar búsqueda híbrida: yt-search (sin API key) como principal, YouTube API como fallback
-      const ytMatch = await searchYouTubeForTrack(title, artist.name, duration);
-      if (ytMatch) {
-        const ytAudio = await resolveYouTubeAudio(ytMatch.videoId);
-        if (ytAudio?.streamUrl) {
-          return {
-            ok: true,
-            streamUrl: ytAudio.streamUrl,
-            audioSource: 'full',
-            resolvedFrom: 'youtube-downloader',
-            originalSource: 'deezer',
-            warning: undefined,
-          };
+      try {
+        // Usar búsqueda híbrida: yt-search (sin API key) como principal, YouTube API como fallback
+        const ytMatch = await searchYouTubeForTrack(title, artistName, duration);
+        if (ytMatch) {
+          const ytAudio = await resolveYouTubeAudio(ytMatch.videoId);
+          if (ytAudio?.streamUrl) {
+            return {
+              ok: true,
+              streamUrl: ytAudio.streamUrl,
+              audioSource: 'full',
+              resolvedFrom: 'youtube-downloader',
+              originalSource: 'deezer',
+              warning: undefined,
+            };
+          }
+          const downloaderError = ytAudio?.error || 'Error desconocido del downloader';
+          warnings.push(`YouTube video encontrado pero no se pudo obtener audio completo: ${downloaderError}`);
+        } else {
+          warnings.push('No se encontró video de YouTube coincidente (ni con yt-search ni con YouTube API)');
         }
-        const downloaderError = ytAudio?.error || 'Error desconocido del downloader';
-        warnings.push(`YouTube video encontrado pero no se pudo obtener audio completo: ${downloaderError}`);
-      } else {
-        warnings.push('No se encontró video de YouTube coincidente (ni con yt-search ni con YouTube API)');
+      } catch (searchError) {
+        // No romper el flujo si la búsqueda falla - usar preview como fallback
+        const msg = searchError instanceof Error ? searchError.message : 'Error en búsqueda YouTube';
+        warnings.push(`Error en búsqueda YouTube: ${msg}`);
+        console.warn('[resolveDeezerTrackHybrid] Búsqueda YouTube falló:', { title, artistName, error: msg });
       }
     } else {
       warnings.push('RAPIDAPI_KEY no configurada (necesaria para YouTube downloader)');
@@ -1307,6 +1342,8 @@ export async function resolveDeezerTrackHybrid(sourceId: string, forDownload?: b
       warning: 'Se reproduce el preview de 30s de Deezer porque no se pudo obtener el audio completo desde la fuente alternativa.',
     };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'Error desconocido', code: 'RESOLVE_ERROR' };
+    const msg = error instanceof Error ? error.message : 'Error desconocido';
+    console.error('[resolveDeezerTrackHybrid] Error inesperado:', { sourceId, error: msg, stack: error instanceof Error ? error.stack : undefined });
+    return { ok: false, error: msg, code: 'RESOLVE_ERROR' };
   }
 }

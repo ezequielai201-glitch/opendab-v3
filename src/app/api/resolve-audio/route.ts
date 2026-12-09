@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveAudio } from '@/lib/providers';
 import type { ResolveAudioResponse } from '@/types/media';
+import { serializeError } from '@/lib/error-utils';
 
 interface ResolveRequest {
   trackId: string;
@@ -19,6 +20,7 @@ function parseTrackId(trackId: string): { source: 'youtube' | 'deezer'; sourceId
 
 export async function POST(request: NextRequest): Promise<NextResponse<ResolveAudioResponse>> {
   let body: ResolveRequest;
+  let parsed: ReturnType<typeof parseTrackId> = null;
 
   try {
     body = await request.json();
@@ -38,7 +40,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ResolveAu
     );
   }
 
-  const parsed = parseTrackId(trackId);
+  parsed = parseTrackId(trackId);
 
   if (!parsed) {
     return NextResponse.json(
@@ -47,11 +49,31 @@ export async function POST(request: NextRequest): Promise<NextResponse<ResolveAu
     );
   }
 
-  const result = await resolveAudio(parsed.source, parsed.sourceId, forDownload);
+  try {
+    const result = await resolveAudio(parsed.source, parsed.sourceId, forDownload);
+    return NextResponse.json(result, {
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (error) {
+    // Log detallado en servidor para diagnóstico
+    const errorDetails = serializeError(error);
+    console.error('[resolve-audio] Unhandled error:', {
+      trackId,
+      forDownload,
+      parsed,
+      error: errorDetails,
+    });
 
-  return NextResponse.json(result, {
-    headers: {
-      'Cache-Control': 'no-store',
-    },
-  });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: 'Error interno del servidor al resolver audio',
+        code: 'INTERNAL_ERROR',
+        details: process.env.NODE_ENV === 'development' ? errorDetails : undefined,
+      },
+      { status: 500 }
+    );
+  }
 }
