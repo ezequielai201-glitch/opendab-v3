@@ -10,15 +10,29 @@ const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_VIDEO_HOST || new URL(YOUTUBE_DOWNLOADER_URL).host;
 
 // Instancias Piped/Invidious para búsqueda sin API key (fallback)
+// Más instancias = mayor probabilidad de éxito (algunas caen o bloquean por región)
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
   'https://piped-api.nohost.me',
   'https://piped.mha.fi',
+  'https://piped.projectsegfau.lt',
+  'https://piped.rishimo.rocks',
+  'https://piped.kavin.rocks',
+  'https://piped-api.vercel.app',
+  'https://piped.bloat.cat',
+  'https://piped.privacydev.net',
 ];
+
 const INVIDIOUS_INSTANCES = [
   'https://yewtu.be',
   'https://inv.nadeko.net',
   'https://invidious.snopyta.org',
+  'https://invidious.nerdvpn.de',
+  'https://invidious.incogni.to',
+  'https://invidious.privacydev.net',
+  'https://y.com.sb',
+  'https://invidious.lunar.icu',
+  'https://invidious.nerdvpn.de',
 ];
 
 // Todas las instancias para fallback de streams
@@ -514,7 +528,13 @@ async function searchYouTubeViaPiped(
 
         const response = await fetch(searchUrl.toString(), {
           signal: AbortSignal.timeout(10000),
-          headers: { 'Accept': 'application/json' },
+          headers: {
+            'Accept': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Referer': instance,
+            'Origin': instance,
+          },
         });
 
         if (!response.ok) {
@@ -1042,7 +1062,13 @@ async function resolveYouTubeAudioViaPiped(videoId: string): Promise<YouTubeAudi
       const streamsUrl = new URL(`${instance}/api/v1/streams/${videoId}`);
       const response = await fetch(streamsUrl.toString(), {
         signal: AbortSignal.timeout(15000),
-        headers: { 'Accept': 'application/json' },
+        headers: {
+          'Accept': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Referer': instance,
+          'Origin': instance,
+        },
       });
 
       if (!response.ok) {
